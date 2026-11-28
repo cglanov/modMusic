@@ -1,3 +1,11 @@
+import { CHORD_INTERVALS } from '../config/musicConstants.js';
+
+function expandChord(rootNote, quality) {
+  const intervals = CHORD_INTERVALS[quality] || [0, 4, 7];
+  const rootMidi = Tone.Frequency(rootNote).toMidi();
+  return intervals.map((semi) => Tone.Frequency(rootMidi + semi, 'midi').toNote());
+}
+
 export class WorkspaceManager {
   constructor(onSequenceChange) {
     this.workspaces = [];
@@ -16,7 +24,6 @@ export class WorkspaceManager {
         renderer: 'zelos',
       });
 
-      // Create the pinned forever container block
       const loop = ws.newBlock('forever_loop');
       loop.initSvg();
       loop.render();
@@ -55,7 +62,6 @@ export class WorkspaceManager {
     block.initSvg();
     block.render();
 
-    // Append to the end of the forever loop's DO stack
     const doInput = loop.getInput('DO');
     let targetConn = doInput.connection;
     let current = doInput.connection.targetBlock();
@@ -73,24 +79,60 @@ export class WorkspaceManager {
 
   compileTrack(trackIndex) {
     const loop = this.loopBlocks[trackIndex];
-    const events = [];
-    let currentBeat = 0;
+    const ctx = { events: [], currentBeat: 0, dynamics: 0.75 };
 
-    let block = loop?.getInputTargetBlock('DO');
-    while (block) {
-      const beats = parseFloat(block.getFieldValue('BEATS') || '1');
-      events.push({
-        blockId: block.id,
-        type: block.type,
-        pitch: block.type === 'hold_note' ? block.getFieldValue('PITCH') : null,
-        durationBeats: beats,
-        startBeat: currentBeat,
-      });
-      currentBeat += beats;
-      block = block.getNextBlock();
-    }
+    const walkChain = (firstBlock) => {
+      let block = firstBlock;
+      while (block) {
+        if (block.type === 'repeat_times') {
+          const times = Math.max(1, parseInt(block.getFieldValue('TIMES') || '1', 10));
+          const inner = block.getInputTargetBlock('DO');
+          for (let r = 0; r < times; r++) {
+            walkChain(inner);
+          }
+        } else if (block.type === 'set_dynamics') {
+          ctx.dynamics = parseFloat(block.getFieldValue('DYNAMICS') || '0.75');
+        } else if (block.type === 'hold_note') {
+          const beats = parseFloat(block.getFieldValue('BEATS') || '1');
+          ctx.events.push({
+            blockId: block.id,
+            type: 'hold_note',
+            pitch: block.getFieldValue('PITCH'),
+            durationBeats: beats,
+            startBeat: ctx.currentBeat,
+            velocity: ctx.dynamics,
+          });
+          ctx.currentBeat += beats;
+        } else if (block.type === 'hold_chord') {
+          const beats = parseFloat(block.getFieldValue('BEATS') || '2');
+          const root = block.getFieldValue('ROOT');
+          const quality = block.getFieldValue('QUALITY');
+          ctx.events.push({
+            blockId: block.id,
+            type: 'hold_chord',
+            notes: expandChord(root, quality),
+            durationBeats: beats,
+            startBeat: ctx.currentBeat,
+            velocity: ctx.dynamics,
+          });
+          ctx.currentBeat += beats;
+        } else if (block.type === 'hold_rest') {
+          const beats = parseFloat(block.getFieldValue('BEATS') || '1');
+          ctx.events.push({
+            blockId: block.id,
+            type: 'hold_rest',
+            durationBeats: beats,
+            startBeat: ctx.currentBeat,
+            velocity: 0,
+          });
+          ctx.currentBeat += beats;
+        }
+        block = block.getNextBlock();
+      }
+    };
 
-    return { events, totalBeats: currentBeat };
+    walkChain(loop?.getInputTargetBlock('DO'));
+    return { events: ctx.events, totalBeats: ctx.currentBeat };
   }
 
   compileAll() {
