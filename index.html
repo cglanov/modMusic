@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PolyBlock Studio</title>
   <link rel="stylesheet" href="css/styles.css" />
-  <!-- Google Blockly & Tone.js via CDN -->
   <script src="https://unpkg.com/blockly@11.1.1/blockly.min.js"></script>
   <script src="https://unpkg.com/tone@14.8.49/build/Tone.js"></script>
 </head>
@@ -38,25 +37,41 @@
         <span class="hint">Drag into a loop</span>
       </div>
       <div class="toolbox-items">
+        <div class="toolbox-category">Notes &amp; Chords</div>
         <div class="palette-block block-note" data-block-type="hold_note">
           hold note <span class="pill">C4</span> for <span class="pill">Quarter (1)</span>
+        </div>
+        <div class="palette-block block-chord" data-block-type="hold_chord">
+          hold chord <span class="pill">C4</span> <span class="pill">Major</span> for <span class="pill">Half (2)</span>
         </div>
         <div class="palette-block block-rest" data-block-type="hold_rest">
           hold rest for <span class="pill">Quarter (1)</span>
         </div>
+
+        <div class="toolbox-category">Control &amp; Dynamics</div>
+        <div class="palette-block block-repeat" data-block-type="repeat_times">
+          repeat <span class="pill">2</span> times { ... }
+        </div>
+        <div class="palette-block block-dynamics" data-block-type="set_dynamics">
+          set dynamics to <span class="pill">mf</span>
+        </div>
       </div>
       <div id="trash-zone" class="trash-zone">
-        Drop block here or press Delete to remove
+        Select a block and press Delete to remove
       </div>
     </aside>
 
     <!-- Panels 2–4: Instrument Tracks -->
     <section class="panel track-panel" data-track-index="0">
       <div class="panel-header track-header">
-        <select class="instrument-select" data-track-index="0" aria-label="Track 1 Instrument"></select>
-        <div class="track-meta">
+        <div class="track-top-row">
+          <select class="instrument-select" data-track-index="0" aria-label="Track 1 Instrument"></select>
           <span class="beat-readout" id="beats-0">0 beats</span>
-          <button class="btn-mute" data-track-index="0" type="button" title="Mute Track 1">🔊</button>
+        </div>
+        <div class="track-mixer-row">
+          <button class="btn-mute" data-track-index="0" type="button" title="Mute Track 1">M</button>
+          <button class="btn-solo" data-track-index="0" type="button" title="Solo Track 1">S</button>
+          <input class="volume-slider" data-track-index="0" type="range" min="0" max="100" value="85" title="Track 1 Volume" />
         </div>
       </div>
       <div class="blockly-host" id="workspace-0"></div>
@@ -64,10 +79,14 @@
 
     <section class="panel track-panel" data-track-index="1">
       <div class="panel-header track-header">
-        <select class="instrument-select" data-track-index="1" aria-label="Track 2 Instrument"></select>
-        <div class="track-meta">
+        <div class="track-top-row">
+          <select class="instrument-select" data-track-index="1" aria-label="Track 2 Instrument"></select>
           <span class="beat-readout" id="beats-1">0 beats</span>
-          <button class="btn-mute" data-track-index="1" type="button" title="Mute Track 2">🔊</button>
+        </div>
+        <div class="track-mixer-row">
+          <button class="btn-mute" data-track-index="1" type="button" title="Mute Track 2">M</button>
+          <button class="btn-solo" data-track-index="1" type="button" title="Solo Track 2">S</button>
+          <input class="volume-slider" data-track-index="1" type="range" min="0" max="100" value="85" title="Track 2 Volume" />
         </div>
       </div>
       <div class="blockly-host" id="workspace-1"></div>
@@ -75,10 +94,14 @@
 
     <section class="panel track-panel" data-track-index="2">
       <div class="panel-header track-header">
-        <select class="instrument-select" data-track-index="2" aria-label="Track 3 Instrument"></select>
-        <div class="track-meta">
+        <div class="track-top-row">
+          <select class="instrument-select" data-track-index="2" aria-label="Track 3 Instrument"></select>
           <span class="beat-readout" id="beats-2">0 beats</span>
-          <button class="btn-mute" data-track-index="2" type="button" title="Mute Track 3">🔊</button>
+        </div>
+        <div class="track-mixer-row">
+          <button class="btn-mute" data-track-index="2" type="button" title="Mute Track 3">M</button>
+          <button class="btn-solo" data-track-index="2" type="button" title="Solo Track 3">S</button>
+          <input class="volume-slider" data-track-index="2" type="range" min="0" max="100" value="85" title="Track 3 Volume" />
         </div>
       </div>
       <div class="blockly-host" id="workspace-2"></div>
