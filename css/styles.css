@@ -347,3 +347,71 @@ body {
 .piano-key-black.selected {
   background: #0284c7;
 }
+
+/* Phase 2: Toolbox Categories & New Block Colors */
+.toolbox-category {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-top: 6px;
+}
+
+.block-chord {
+  background: #7c3aed;
+}
+
+.block-repeat {
+  background: #d97706;
+}
+
+.block-dynamics {
+  background: #db2777;
+}
+
+/* Phase 2: Track Mixer Row (Mute, Solo, Volume) */
+.track-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.track-top-row,
+.track-mixer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.btn-mute,
+.btn-solo {
+  width: 28px;
+  height: 24px;
+  background: var(--bg-app);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-mute.muted {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.btn-solo.soloed {
+  background: #eab308;
+  border-color: #eab308;
+  color: #0f172a;
+}
+
+.volume-slider {
+  flex: 1;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
