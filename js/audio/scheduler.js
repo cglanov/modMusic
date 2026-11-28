@@ -1,4 +1,4 @@
-import { projectState } from '../state/projectState.js';
+import { projectState, isTrackAudible } from '../state/projectState.js';
 import { instrumentBank } from './instrumentBank.js';
 
 class PolymetricScheduler {
@@ -10,7 +10,6 @@ class PolymetricScheduler {
     this.stop(onHighlight);
     await Tone.start();
 
-    // Ensure all active track instruments are loaded before starting
     await Promise.all(
       projectState.tracks.map((t) => instrumentBank.ensureLoaded(t.instrumentId, onStatus))
     );
@@ -21,7 +20,6 @@ class PolymetricScheduler {
     trackSequences.forEach((seq, trackIndex) => {
       if (!seq.events.length || seq.totalBeats <= 0) return;
 
-      // Schedule events in ticks ("i") so live BPM changes stay in sync
       const partEvents = seq.events.map((ev) => ({
         time: `${Math.round(ev.startBeat * ppq)}i`,
         ...ev,
@@ -31,9 +29,14 @@ class PolymetricScheduler {
         const track = projectState.tracks[trackIndex];
         const secondsPerBeat = 60 / Tone.Transport.bpm.value;
         const durationSec = Math.max(0.05, ev.durationBeats * secondsPerBeat * 0.95);
+        const finalVelocity = (ev.velocity ?? 0.75) * track.volume;
 
-        if (ev.type === 'hold_note' && !track.muted) {
-          instrumentBank.playNote(track.instrumentId, ev.pitch, durationSec, time);
+        if (isTrackAudible(trackIndex)) {
+          if (ev.type === 'hold_note') {
+            instrumentBank.playNote(track.instrumentId, ev.pitch, durationSec, time, finalVelocity);
+          } else if (ev.type === 'hold_chord') {
+            instrumentBank.playChord(track.instrumentId, ev.notes, durationSec, time, finalVelocity);
+          }
         }
 
         Tone.Draw.schedule(() => {
