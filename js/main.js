@@ -18,7 +18,6 @@ const setStatus = (text) => {
 
 let workspaceManager;
 
-// 1. Register custom Blockly blocks with piano preview callback
 registerMusicBlocks((pitch, workspace) => {
   const trackIdx = workspaceManager.getTrackIndexForWorkspace(workspace);
   const instrumentId =
@@ -26,7 +25,6 @@ registerMusicBlocks((pitch, workspace) => {
   instrumentBank.previewNote(instrumentId, pitch);
 });
 
-// 2. Initialize the 3 Blockly workspaces
 workspaceManager = new WorkspaceManager((trackIndex, seq) => {
   projectState.tracks[trackIndex].totalBeats = seq.totalBeats;
   const readout = document.getElementById(`beats-${trackIndex}`);
@@ -36,10 +34,9 @@ workspaceManager = new WorkspaceManager((trackIndex, seq) => {
 });
 workspaceManager.initAll(3);
 
-// 3. Wire the left toolbox drag-and-drop bridge
 initToolboxBridge(workspaceManager);
 
-// 4. Populate instrument dropdowns & mute buttons
+// Instrument dropdowns
 document.querySelectorAll('.instrument-select').forEach((select) => {
   const trackIdx = parseInt(select.dataset.trackIndex, 10);
   INSTRUMENTS.forEach((inst) => {
@@ -56,17 +53,35 @@ document.querySelectorAll('.instrument-select').forEach((select) => {
   });
 });
 
+// Mute buttons
 document.querySelectorAll('.btn-mute').forEach((btn) => {
   const trackIdx = parseInt(btn.dataset.trackIndex, 10);
   btn.addEventListener('click', () => {
     const track = projectState.tracks[trackIdx];
     track.muted = !track.muted;
     btn.classList.toggle('muted', track.muted);
-    btn.textContent = track.muted ? '🔇' : '🔊';
   });
 });
 
-// 5. Transport controls
+// Solo buttons
+document.querySelectorAll('.btn-solo').forEach((btn) => {
+  const trackIdx = parseInt(btn.dataset.trackIndex, 10);
+  btn.addEventListener('click', () => {
+    const track = projectState.tracks[trackIdx];
+    track.solo = !track.solo;
+    btn.classList.toggle('soloed', track.solo);
+  });
+});
+
+// Volume sliders
+document.querySelectorAll('.volume-slider').forEach((slider) => {
+  const trackIdx = parseInt(slider.dataset.trackIndex, 10);
+  slider.addEventListener('input', () => {
+    projectState.tracks[trackIdx].volume = parseInt(slider.value, 10) / 100;
+  });
+});
+
+// Transport controls
 runBtn.addEventListener('click', async () => {
   runBtn.disabled = true;
   stopBtn.disabled = false;
