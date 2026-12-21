@@ -21,7 +21,7 @@ const INPUT_VALUE_TYPE = Blockly.ConnectionType?.INPUT_VALUE ?? Blockly.INPUT_VA
 
 const VALUE_OUTPUT_CHECKS = {
   pick_random: ['Number', 'Beat', 'Repeat'],
-  choose_random_note: ['Note'],
+  choose_random_note: ['Note', 'Beat', 'Number'],
   operator_add: ['Number', 'Note', 'Beat', 'Repeat'],
   operator_subtract: ['Number', 'Note', 'Beat', 'Repeat'],
   var_get: ['Number', 'Note', 'Beat', 'Repeat'],
@@ -219,13 +219,25 @@ function evaluateValue(block, vars, mode = 'number') {
   }
   if (block.type === 'choose_random_note') {
     const count = block.itemCount_ || 0;
-    const options = [];
+    const parsedOptions = [];
     for (let i = 0; i < count; i++) {
-      const val = block.getFieldValue(`NOTE_${i}`);
-      if (val) options.push(val);
+      const parsed = parseNoteOrNumber(block.getFieldValue(`NOTE_${i}`));
+      if (parsed) parsedOptions.push(parsed);
     }
-    if (!options.length) return 'C4';
-    return options[Math.floor(Math.random() * options.length)];
+    if (!parsedOptions.length) {
+      return mode === 'note' ? 'C4' : mode === 'repeat' ? 1 : 0.25;
+    }
+
+    let pool = parsedOptions;
+    if (mode === 'beat' || mode === 'repeat') {
+      const numeric = parsedOptions.filter((p) => p.kind === 'number');
+      if (numeric.length) pool = numeric;
+    } else if (mode === 'note') {
+      const notes = parsedOptions.filter((p) => p.kind === 'note');
+      if (notes.length) pool = notes;
+    }
+
+    return pool[Math.floor(Math.random() * pool.length)].value;
   }
   if (block.type === 'var_get') {
     const name = block.getFieldValue('VAR');
@@ -324,7 +336,41 @@ function evaluateRangeValue(block, rangeVars, mode = 'number') {
     }
     return { kind: 'note', min: 0, max: 0, isRandom: false };
   }
-  if (block.type === 'note_input' || block.type === 'choose_random_note') {
+  if (block.type === 'note_input') {
+    return { kind: 'note', min: 0, max: 0, isRandom: false };
+  }
+  if (block.type === 'choose_random_note') {
+    const count = block.itemCount_ || 0;
+    const nums = [];
+    let hasNote = false;
+    for (let i = 0; i < count; i++) {
+      const parsed = parseNoteOrNumber(block.getFieldValue(`NOTE_${i}`));
+      if (!parsed) continue;
+      if (parsed.kind === 'number') {
+        nums.push(parsed.value);
+      } else {
+        hasNote = true;
+      }
+    }
+
+    if (nums.length && (mode === 'beat' || mode === 'repeat' || !hasNote)) {
+      const normalized = nums.map((n) =>
+        mode === 'beat'
+          ? snapBeatValue(n, 0.25)
+          : mode === 'repeat'
+            ? snapRepeatValue(n, 1)
+            : n
+      );
+      const lo = Math.min(...normalized);
+      const hi = Math.max(...normalized);
+      return {
+        kind: 'number',
+        min: lo,
+        max: hi,
+        isRandom: lo !== hi || (mode !== 'beat' && mode !== 'repeat' && hasNote),
+      };
+    }
+
     return { kind: 'note', min: 0, max: 0, isRandom: false };
   }
   if (block.type === 'var_get') {

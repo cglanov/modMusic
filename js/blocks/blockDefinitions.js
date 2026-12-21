@@ -36,9 +36,10 @@ const MINUS_ICON =
  * Opens both inline text entry and a clickable piano popup below the field.
  */
 class FieldNoteOrNumber extends Blockly.FieldTextInput {
-  constructor(value = 'C4', onPreview = null) {
+  constructor(value = 'C4', onPreview = null, normalizeNumber = null) {
     super(String(value));
     this.onPreview = onPreview;
+    this.normalizeNumber = normalizeNumber;
     this.spellcheck_ = false;
   }
 
@@ -47,9 +48,14 @@ class FieldNoteOrNumber extends Blockly.FieldTextInput {
     const trimmed = String(newValue).trim();
     if (!trimmed) return null;
 
-    if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+    if (/^-?(\d+(\.\d+)?|\.\d+)$/.test(trimmed)) {
       const num = Number(trimmed);
-      return Number.isFinite(num) ? String(num) : null;
+      if (!Number.isFinite(num)) return null;
+      if (this.normalizeNumber) {
+        const normalized = this.normalizeNumber(num);
+        return normalized === null ? null : String(normalized);
+      }
+      return String(num);
     }
 
     const midi = noteToMidi(trimmed);
@@ -131,6 +137,10 @@ function makeRepeatValidator() {
     if (!Number.isFinite(num)) return null;
     return snapRepeatValue(num);
   };
+}
+
+function normalizeBeatChoice(num) {
+  return Math.min(64, snapBeatValue(num));
 }
 
 function attachShadow(ws, parentBlock, inputName, shadowType, fieldName, value) {
@@ -450,9 +460,11 @@ export function registerMusicBlocks(onPreviewNote) {
       this.onPreviewNote_ = onPreviewNote;
       this.appendDummyInput('MAIN').appendField('choose random');
       this.setInputsInline(true);
-      this.setOutput(true, 'Note');
+      this.setOutput(true, ['Note', 'Beat', 'Number']);
       this.setColour(295);
-      this.setTooltip('Chooses one note at random on each iteration. Click + to add options.');
+      this.setTooltip(
+        'Chooses one note or beat value (whole number, .25, or .5) at random on each iteration. Click + to add options.'
+      );
       this.setItemCount_(2);
     },
 
@@ -487,7 +499,7 @@ export function registerMusicBlocks(onPreviewNote) {
       while (this.itemCount_ < clamped) {
         const defaultPitch = RANDOM_NOTE_DEFAULTS[this.itemCount_ % RANDOM_NOTE_DEFAULTS.length];
         input.appendField(
-          new FieldPiano(defaultPitch, this.onPreviewNote_),
+          new FieldNoteOrNumber(defaultPitch, this.onPreviewNote_, normalizeBeatChoice),
           `NOTE_${this.itemCount_}`
         );
         this.itemCount_++;
@@ -552,8 +564,8 @@ export function registerMusicBlocks(onPreviewNote) {
       this.setItemCount_(targetCount);
       if (Array.isArray(parsed?.notes)) {
         parsed.notes.forEach((pitch, i) => {
-          if (i < this.itemCount_ && pitch) {
-            this.setFieldValue(pitch, `NOTE_${i}`);
+          if (i < this.itemCount_ && pitch !== undefined && pitch !== null && pitch !== '') {
+            this.setFieldValue(String(pitch), `NOTE_${i}`);
           }
         });
       }
