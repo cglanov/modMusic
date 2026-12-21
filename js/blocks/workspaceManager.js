@@ -11,7 +11,7 @@ import {
 } from '../config/musicConstants.js';
 import { createBlockWithShadows, getPickRandomMode } from './blockDefinitions.js';
 
-const WORKSPACE_SCALE = 0.85;
+const WORKSPACE_SCALE = 0.72;
 const MAX_REPEAT = 64;
 const MAX_EVENTS = 2048;
 const INPUT_VALUE_TYPE = Blockly.ConnectionType?.INPUT_VALUE ?? Blockly.INPUT_VALUE ?? 1;
@@ -369,49 +369,66 @@ export class WorkspaceManager {
     this.lastPointer = { x: 0, y: 0 };
     this.pendingDropOverToolbox = null;
     this.dragHandlersBound = false;
+    this.resizeHandlerBound = false;
     this.defaultTrashText = 'Drag blocks here or press Delete to remove';
   }
 
-  initAll(trackCount = 3) {
+  initAll(trackCount = 2) {
     registerStackContextMenuItems();
     this.initDeleteDragHandlers();
 
     for (let i = 0; i < trackCount; i++) {
-      const host = document.getElementById(`workspace-${i}`);
-      const ws = Blockly.inject(host, {
-        scrollbars: true,
-        trashcan: false,
-        move: { scrollbars: true, drag: false, wheel: true },
-        zoom: { controls: false, wheel: false, startScale: WORKSPACE_SCALE },
-        renderer: 'zelos',
-      });
-
-      const loop = ws.newBlock('forever_loop');
-      loop.initSvg();
-      loop.render();
-      loop.moveBy(16, 16);
-
-      ws.addChangeListener((event) => {
-        if (event.type === Blockly.Events.BLOCK_DRAG) {
-          this.handleBlockDragEvent(i, ws, event);
-          return;
-        }
-        if (
-          event.type === Blockly.Events.BLOCK_MOVE ||
-          event.type === Blockly.Events.BLOCK_CHANGE ||
-          event.type === Blockly.Events.BLOCK_DELETE ||
-          event.type === Blockly.Events.BLOCK_CREATE
-        ) {
-          this.onSequenceChange(i, this.compileTrack(i));
-        }
-      });
-
-      this.workspaces.push(ws);
-      this.loopBlocks.push(loop);
+      this.initTrack(i);
     }
 
-    window.addEventListener('resize', () => {
-      this.workspaces.forEach((ws) => Blockly.svgResize(ws));
+    if (!this.resizeHandlerBound) {
+      this.resizeHandlerBound = true;
+      window.addEventListener('resize', () => this.resizeAll());
+    }
+  }
+
+  initTrack(trackIndex) {
+    if (this.workspaces[trackIndex]) return this.workspaces[trackIndex];
+
+    const host = document.getElementById(`workspace-${trackIndex}`);
+    if (!host) return null;
+
+    const ws = Blockly.inject(host, {
+      scrollbars: true,
+      trashcan: false,
+      move: { scrollbars: true, drag: false, wheel: true },
+      zoom: { controls: false, wheel: false, startScale: WORKSPACE_SCALE },
+      renderer: 'zelos',
+    });
+
+    const loop = ws.newBlock('forever_loop');
+    loop.initSvg();
+    loop.render();
+    loop.moveBy(16, 16);
+
+    ws.addChangeListener((event) => {
+      if (event.type === Blockly.Events.BLOCK_DRAG) {
+        this.handleBlockDragEvent(trackIndex, ws, event);
+        return;
+      }
+      if (
+        event.type === Blockly.Events.BLOCK_MOVE ||
+        event.type === Blockly.Events.BLOCK_CHANGE ||
+        event.type === Blockly.Events.BLOCK_DELETE ||
+        event.type === Blockly.Events.BLOCK_CREATE
+      ) {
+        this.onSequenceChange(trackIndex, this.compileTrack(trackIndex));
+      }
+    });
+
+    this.workspaces[trackIndex] = ws;
+    this.loopBlocks[trackIndex] = loop;
+    return ws;
+  }
+
+  resizeAll() {
+    this.workspaces.forEach((ws) => {
+      if (ws) Blockly.svgResize(ws);
     });
   }
 

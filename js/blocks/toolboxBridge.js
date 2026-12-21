@@ -1,7 +1,7 @@
 import { createBlockWithShadows } from './blockDefinitions.js';
 import { addVariable, getVariableNames } from '../state/projectState.js';
 
-const TOOLBOX_SCALE = 0.78;
+const TOOLBOX_SCALE = 0.66;
 const TOOLBOX_PAD = 4;
 
 function renderToolboxBlock(container, blockType, options = {}) {
@@ -56,6 +56,7 @@ function bindPaletteBlockDrag(el, workspaceManager, trackPanels, updateDropIndic
 
     const getTargetTrackIndex = (x, y) => {
       for (const panel of trackPanels) {
+        if (panel.hidden) continue;
         const rect = panel.getBoundingClientRect();
         if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
           return parseInt(panel.dataset.trackIndex, 10);

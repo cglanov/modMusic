@@ -36,7 +36,7 @@ workspaceManager = new WorkspaceManager((trackIndex, seq) => {
     }
   }
 });
-workspaceManager.initAll(3);
+workspaceManager.initAll(projectState.visibleTrackCount);
 
 initToolboxBridge(workspaceManager);
 
@@ -108,3 +108,28 @@ bpmSlider.addEventListener('input', () => {
   bpmValue.textContent = bpm;
   scheduler.setBpm(bpm);
 });
+
+// Track 3 open/hide toggle
+const workspaceGrid = document.querySelector('.workspace-grid');
+const trackPanel2 = document.querySelector('.track-panel[data-track-index="2"]');
+const addTrackBtn = document.getElementById('add-track-btn');
+const closeTrack2Btn = document.getElementById('close-track-2-btn');
+
+function setThirdTrackOpen(isOpen) {
+  projectState.visibleTrackCount = isOpen ? 3 : 2;
+  if (trackPanel2) trackPanel2.hidden = !isOpen;
+  workspaceGrid?.classList.toggle('three-tracks', isOpen);
+  if (addTrackBtn) addTrackBtn.hidden = isOpen;
+
+  if (isOpen) {
+    workspaceManager.initTrack(2);
+  } else {
+    workspaceManager.highlightBlock(2, null);
+  }
+
+  workspaceManager.resizeAll();
+  requestAnimationFrame(() => workspaceManager.resizeAll());
+}
+
+addTrackBtn?.addEventListener('click', () => setThirdTrackOpen(true));
+closeTrack2Btn?.addEventListener('click', () => setThirdTrackOpen(false));

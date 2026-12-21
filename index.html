@@ -24,6 +24,10 @@
         <input id="bpm-slider" type="range" min="40" max="220" value="120" />
         <span id="bpm-value">120</span>
       </div>
+
+      <button id="add-track-btn" class="btn btn-track" type="button" title="Open a third workspace panel">
+        + Add Track 3
+      </button>
     </div>
 
     <div id="audio-status" class="audio-status">Ready</div>
@@ -121,11 +125,20 @@
       <div class="blockly-host" id="workspace-1"></div>
     </section>
 
-    <section class="panel track-panel" data-track-index="2">
+    <section class="panel track-panel" data-track-index="2" hidden>
       <div class="panel-header track-header">
         <div class="track-top-row">
           <select class="instrument-select" data-track-index="2" aria-label="Track 3 Instrument"></select>
-          <span class="beat-readout" id="beats-2">0 beats</span>
+          <div class="track-meta">
+            <span class="beat-readout" id="beats-2">0 beats</span>
+            <button
+              id="close-track-2-btn"
+              class="btn-close-track"
+              type="button"
+              title="Hide Track 3"
+              aria-label="Hide Track 3"
+            >×</button>
+          </div>
         </div>
         <div class="track-mixer-row">
           <button class="btn-mute" data-track-index="2" type="button" title="Mute Track 3">M</button>

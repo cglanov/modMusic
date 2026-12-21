@@ -3,6 +3,7 @@ import { DEFAULT_BPM, DEFAULT_TRACK_INSTRUMENTS } from '../config/musicConstants
 export const projectState = {
   bpm: DEFAULT_BPM,
   isPlaying: false,
+  visibleTrackCount: 2,
   variables: ['my variable'],
   tracks: DEFAULT_TRACK_INSTRUMENTS.map((instrumentId, index) => ({
     index,
@@ -15,9 +16,12 @@ export const projectState = {
 };
 
 export function isTrackAudible(trackIndex) {
+  if (trackIndex >= projectState.visibleTrackCount) return false;
   const track = projectState.tracks[trackIndex];
   if (!track || track.muted) return false;
-  const anySolo = projectState.tracks.some((t) => t.solo);
+  const anySolo = projectState.tracks
+    .slice(0, projectState.visibleTrackCount)
+    .some((t) => t.solo);
   return anySolo ? track.solo : true;
 }
 

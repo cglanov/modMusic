@@ -92,6 +92,20 @@ body {
   color: #fff;
 }
 
+.btn-track {
+  background: #0284c7;
+  color: #f8fafc;
+  margin-left: 8px;
+}
+
+.btn-track:hover:not(:disabled) {
+  background: #0ea5e9;
+}
+
+.btn-track[hidden] {
+  display: none;
+}
+
 .bpm-control {
   display: flex;
   align-items: center;
@@ -112,14 +126,18 @@ body {
   color: var(--text-muted);
 }
 
-/* 4-Panel Grid */
+/* Toolbox + 2 Track Panels (expands to 3 via .three-tracks) */
 .workspace-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: 340px repeat(3, 1fr);
+  grid-template-columns: 340px repeat(2, minmax(0, 1fr));
   gap: 1px;
   background: var(--border);
   min-height: 0;
+}
+
+.workspace-grid.three-tracks {
+  grid-template-columns: 340px repeat(3, minmax(0, 1fr));
 }
 
 .panel {
@@ -127,8 +145,13 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
   position: relative;
   z-index: 1;
+}
+
+.panel[hidden] {
+  display: none;
 }
 
 .panel-header {
@@ -362,6 +385,7 @@ body {
   padding: 5px 8px;
   font-size: 0.85rem;
   max-width: 170px;
+  min-width: 0;
 }
 
 .track-meta {
@@ -374,6 +398,28 @@ body {
   font-size: 0.78rem;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
+}
+
+.btn-close-track {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
+  font-size: 0.95rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.btn-close-track:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: var(--danger);
+  color: #fecaca;
 }
 
 .blockly-host {

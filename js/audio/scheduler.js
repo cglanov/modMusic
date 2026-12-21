@@ -16,8 +16,9 @@ class PolymetricScheduler {
     await Tone.start();
     if (sessionId !== this.sessionId) return;
 
+    const activeTracks = projectState.tracks.slice(0, projectState.visibleTrackCount);
     await Promise.all(
-      projectState.tracks.map((t) => instrumentBank.ensureLoaded(t.instrumentId, onStatus))
+      activeTracks.map((t) => instrumentBank.ensureLoaded(t.instrumentId, onStatus))
     );
     if (sessionId !== this.sessionId) return;
 
@@ -26,7 +27,13 @@ class PolymetricScheduler {
     this.trackVars = projectState.tracks.map(() => new Map());
 
     const scheduleIteration = (trackIndex, startTick) => {
-      if (!projectState.isPlaying || sessionId !== this.sessionId) return;
+      if (
+        !projectState.isPlaying ||
+        sessionId !== this.sessionId ||
+        trackIndex >= projectState.visibleTrackCount
+      ) {
+        return;
+      }
 
       const seq = compileTrackFn(trackIndex, this.trackVars[trackIndex]);
       if (!seq || !seq.events.length || seq.totalBeats <= 0) return;
@@ -37,7 +44,13 @@ class PolymetricScheduler {
         const eventTick = startTick + Math.round(ev.startBeat * ppq);
         const eventId = Tone.Transport.scheduleOnce((time) => {
           this.scheduledIds.delete(eventId);
-          if (!projectState.isPlaying || sessionId !== this.sessionId) return;
+          if (
+            !projectState.isPlaying ||
+            sessionId !== this.sessionId ||
+            trackIndex >= projectState.visibleTrackCount
+          ) {
+            return;
+          }
 
           const track = projectState.tracks[trackIndex];
           const secondsPerBeat = 60 / Tone.Transport.bpm.value;
@@ -54,7 +67,11 @@ class PolymetricScheduler {
           }
 
           Tone.Draw.schedule(() => {
-            if (projectState.isPlaying && sessionId === this.sessionId) {
+            if (
+              projectState.isPlaying &&
+              sessionId === this.sessionId &&
+              trackIndex < projectState.visibleTrackCount
+            ) {
               onHighlight(trackIndex, ev.blockId);
             }
           }, time);
@@ -77,7 +94,9 @@ class PolymetricScheduler {
 
     projectState.isPlaying = true;
     projectState.tracks.forEach((_, trackIndex) => {
-      scheduleIteration(trackIndex, 0);
+      if (trackIndex < projectState.visibleTrackCount) {
+        scheduleIteration(trackIndex, 0);
+      }
     });
 
     Tone.Transport.start('+0.05');
