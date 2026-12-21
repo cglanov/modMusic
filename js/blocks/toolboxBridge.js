@@ -38,6 +38,34 @@ export function initToolboxBridge(workspaceManager) {
   const paletteBlocks = document.querySelectorAll('.palette-block');
   const trackPanels = document.querySelectorAll('.track-panel');
 
+  const insertMarker = document.createElement('div');
+  insertMarker.className = 'block-insert-marker';
+  document.body.appendChild(insertMarker);
+
+  const slotHighlight = document.createElement('div');
+  slotHighlight.className = 'value-slot-highlight';
+  document.body.appendChild(slotHighlight);
+
+  const updateDropIndicator = (target) => {
+    if (target?.kind === 'command') {
+      insertMarker.style.display = 'block';
+      insertMarker.style.left = `${target.left}px`;
+      insertMarker.style.top = `${target.top}px`;
+      insertMarker.style.width = `${target.width}px`;
+      slotHighlight.style.display = 'none';
+    } else if (target?.kind === 'value') {
+      slotHighlight.style.display = 'block';
+      slotHighlight.style.left = `${target.rect.left - 3}px`;
+      slotHighlight.style.top = `${target.rect.top - 3}px`;
+      slotHighlight.style.width = `${target.rect.right - target.rect.left + 6}px`;
+      slotHighlight.style.height = `${target.rect.bottom - target.rect.top + 6}px`;
+      insertMarker.style.display = 'none';
+    } else {
+      insertMarker.style.display = 'none';
+      slotHighlight.style.display = 'none';
+    }
+  };
+
   const prevMainWorkspace = Blockly.getMainWorkspace();
   paletteBlocks.forEach((el) => {
     const blockType = el.dataset.blockType;
@@ -70,33 +98,67 @@ export function initToolboxBridge(workspaceManager) {
         return -1;
       };
 
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+        ghost.remove();
+        trackPanels.forEach((p) => p.classList.remove('drop-target'));
+        updateDropIndicator(null);
+      };
+
       const onMove = (moveEvent) => {
         ghost.style.left = `${moveEvent.clientX}px`;
         ghost.style.top = `${moveEvent.clientY}px`;
 
         const idx = getTargetTrackIndex(moveEvent.clientX, moveEvent.clientY);
         trackPanels.forEach((p, i) => p.classList.toggle('drop-target', i === idx));
+
+        if (idx !== -1) {
+          const target = workspaceManager.findDropTarget(
+            idx,
+            blockType,
+            moveEvent.clientX,
+            moveEvent.clientY
+          );
+          updateDropIndicator(target);
+        } else {
+          updateDropIndicator(null);
+        }
       };
 
       const onUp = (upEvent) => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        ghost.remove();
-        trackPanels.forEach((p) => p.classList.remove('drop-target'));
-
         const targetIndex = getTargetTrackIndex(upEvent.clientX, upEvent.clientY);
+        const dropTarget =
+          targetIndex !== -1
+            ? workspaceManager.findDropTarget(
+                targetIndex,
+                blockType,
+                upEvent.clientX,
+                upEvent.clientY
+              )
+            : null;
+
+        cleanup();
+
         if (targetIndex !== -1) {
           workspaceManager.addBlockFromToolbox(
             targetIndex,
             blockType,
             upEvent.clientX,
-            upEvent.clientY
+            upEvent.clientY,
+            dropTarget
           );
         }
       };
 
+      const onCancel = () => {
+        cleanup();
+      };
+
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
     });
   });
 }

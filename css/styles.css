@@ -127,6 +127,8 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  position: relative;
+  z-index: 1;
 }
 
 .panel-header {
@@ -151,6 +153,15 @@ body {
 }
 
 /* Toolbox Panel */
+.toolbox-panel {
+  transition: background 0.15s, box-shadow 0.15s;
+}
+
+.toolbox-panel.delete-target {
+  background: #2c1721;
+  box-shadow: inset 0 0 0 3px var(--danger);
+}
+
 .toolbox-items {
   padding: 14px 10px;
   display: flex;
@@ -227,10 +238,11 @@ body {
 .trash-zone.active {
   border-color: var(--danger);
   color: #fecaca;
-  background: rgba(239, 68, 68, 0.15);
+  background: rgba(239, 68, 68, 0.25);
+  font-weight: 600;
 }
 
-/* Drag Ghost */
+/* Drag Ghost & Snap Indicators */
 .drag-ghost {
   position: fixed;
   pointer-events: none;
@@ -239,7 +251,53 @@ body {
   transform: translate(-50%, -50%);
 }
 
+.block-insert-marker {
+  position: fixed;
+  height: 5px;
+  border-radius: 3px;
+  background: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.7), 0 0 12px rgba(56, 189, 248, 0.95);
+  pointer-events: none;
+  z-index: 9998;
+  transform: translateY(-50%);
+  display: none;
+}
+
+.block-insert-marker::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #e0f2fe;
+  border: 2px solid #0284c7;
+  transform: translateY(-50%);
+}
+
+.value-slot-highlight {
+  position: fixed;
+  border: 3px solid #facc15;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.2);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.85);
+  pointer-events: none;
+  z-index: 9998;
+  display: none;
+}
+
 /* Track Panels */
+.track-panel.dragging-out {
+  z-index: 50;
+}
+
+.track-panel.dragging-out .injectionDiv,
+.track-panel.dragging-out .blocklyBlockDragSurface,
+.track-panel.dragging-svg-fallback .blocklySvg {
+  overflow: visible !important;
+}
+
 .instrument-select {
   background: var(--bg-app);
   color: var(--text-main);
