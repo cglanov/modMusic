@@ -1,6 +1,6 @@
 import { createBlockWithShadows } from './blockDefinitions.js';
 
-const TOOLBOX_SCALE = 0.88;
+const TOOLBOX_SCALE = 0.78;
 const TOOLBOX_PAD = 4;
 
 function renderToolboxBlock(container, blockType) {

@@ -7,12 +7,130 @@ import {
 } from '../config/musicConstants.js';
 import { createBlockWithShadows } from './blockDefinitions.js';
 
+const WORKSPACE_SCALE = 0.85;
 const INPUT_VALUE_TYPE = Blockly.ConnectionType?.INPUT_VALUE ?? Blockly.INPUT_VALUE ?? 1;
 
 const VALUE_OUTPUT_CHECKS = {
   pick_random: ['Beat', 'Repeat', 'Number'],
   choose_random_note: ['Note'],
 };
+
+let stackContextMenuRegistered = false;
+
+function countNonShadowDescendants(block) {
+  if (!block) return 0;
+  return block.getDescendants(false).filter((b) => !b.isShadow()).length;
+}
+
+function registerStackContextMenuItems() {
+  if (stackContextMenuRegistered) return;
+  stackContextMenuRegistered = true;
+
+  const registry = Blockly.ContextMenuRegistry?.registry;
+  if (!registry) return;
+
+  const existingDuplicate = registry.getItem('blockDuplicate');
+  const duplicateWeight = existingDuplicate?.weight ?? 1;
+  if (existingDuplicate) {
+    registry.unregister('blockDuplicate');
+  }
+
+  registry.register({
+    id: 'blockDuplicate',
+    scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+    weight: duplicateWeight,
+    displayText(scope) {
+      const count = countNonShadowDescendants(scope.block);
+      return count > 1 ? `Duplicate ${count} Blocks` : 'Duplicate Block';
+    },
+    preconditionFn(scope) {
+      const block = scope.block;
+      if (!block || block.isInFlyout || block.workspace?.options?.readOnly || block.isShadow()) {
+        return 'hidden';
+      }
+      const duplicatable =
+        typeof block.isDuplicatable === 'function' ? block.isDuplicatable() : true;
+      if (block.type === 'forever_loop' || !duplicatable) {
+        return 'disabled';
+      }
+      return 'enabled';
+    },
+    callback(scope) {
+      const block = scope.block;
+      const ws = block?.workspace;
+      if (!block || !ws || block.isShadow() || block.type === 'forever_loop') return;
+      if (typeof block.isDeadOrDying === 'function' && block.isDeadOrDying()) return;
+
+      const state = Blockly.serialization.blocks.save(block, {
+        addCoordinates: true,
+        addInputBlocks: true,
+        addNextBlocks: true,
+        saveIds: false,
+      });
+      if (!state) return;
+
+      const origPos = block.getRelativeToSurfaceXY();
+      state.x = Math.round(origPos.x + 28);
+      state.y = Math.round(origPos.y + 28);
+
+      Blockly.Events.setGroup(true);
+      let duplicated = null;
+      try {
+        duplicated = Blockly.serialization.blocks.append(state, ws);
+      } finally {
+        Blockly.Events.setGroup(false);
+      }
+
+      if (duplicated) {
+        if (Blockly.common?.setSelected) {
+          Blockly.common.setSelected(duplicated);
+        } else {
+          duplicated.select?.();
+        }
+      }
+    },
+  });
+
+  const existingDelete = registry.getItem('blockDelete');
+  const deleteWeight = existingDelete?.weight ?? 6;
+  if (existingDelete) {
+    registry.unregister('blockDelete');
+  }
+
+  registry.register({
+    id: 'blockDelete',
+    scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+    weight: deleteWeight,
+    displayText(scope) {
+      const count = countNonShadowDescendants(scope.block);
+      return count > 1 ? `Delete ${count} Blocks` : 'Delete Block';
+    },
+    preconditionFn(scope) {
+      const block = scope.block;
+      if (!block || block.isInFlyout || block.workspace?.options?.readOnly || block.isShadow()) {
+        return 'hidden';
+      }
+      if (block.type === 'forever_loop' || !block.isDeletable()) {
+        return 'disabled';
+      }
+      return 'enabled';
+    },
+    callback(scope) {
+      const block = scope.block;
+      if (!block || block.isShadow() || block.type === 'forever_loop' || !block.isDeletable()) {
+        return;
+      }
+      if (typeof block.isDeadOrDying === 'function' && block.isDeadOrDying()) return;
+
+      Blockly.Events.setGroup(true);
+      try {
+        block.dispose(false);
+      } finally {
+        Blockly.Events.setGroup(false);
+      }
+    },
+  });
+}
 
 function isValueCompatible(outputChecks, inputCheck) {
   if (!outputChecks) return false;
@@ -123,6 +241,7 @@ export class WorkspaceManager {
   }
 
   initAll(trackCount = 3) {
+    registerStackContextMenuItems();
     this.initDeleteDragHandlers();
 
     for (let i = 0; i < trackCount; i++) {
@@ -131,7 +250,7 @@ export class WorkspaceManager {
         scrollbars: true,
         trashcan: false,
         move: { scrollbars: true, drag: false, wheel: true },
-        zoom: { controls: false, wheel: false },
+        zoom: { controls: false, wheel: false, startScale: WORKSPACE_SCALE },
         renderer: 'zelos',
       });
 
