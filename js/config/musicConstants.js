@@ -1,5 +1,15 @@
 export const DEFAULT_BPM = 120;
 
+export const CHORD_QUALITIES = [
+  ['Major', 'major'],
+  ['Minor', 'minor'],
+  ['Diminished', 'dim'],
+  ['Augmented', 'aug'],
+  ['Major 7th', 'maj7'],
+  ['Minor 7th', 'min7'],
+  ['Dominant 7th', 'dom7'],
+];
+
 export const CHORD_INTERVALS = {
   major: [0, 4, 7],
   minor: [0, 3, 7],
