@@ -558,3 +558,65 @@ body {
   accent-color: var(--accent);
   cursor: pointer;
 }
+
+/* Floating Workspace Zoom Controls */
+.workspace-zoom-controls {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(51, 65, 85, 0.85);
+  border-radius: 6px;
+  overflow: hidden;
+  opacity: 0.45;
+  backdrop-filter: blur(4px);
+  transition: opacity 0.15s, border-color 0.15s;
+}
+
+.workspace-zoom-controls:hover,
+.workspace-zoom-controls:focus-within {
+  opacity: 1;
+  border-color: var(--border);
+}
+
+.track-panel.dragging-out .workspace-zoom-controls {
+  pointer-events: none;
+  opacity: 0.2;
+}
+
+.btn-zoom {
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.95rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, opacity 0.15s;
+}
+
+.btn-zoom + .btn-zoom {
+  border-left: 1px solid rgba(51, 65, 85, 0.75);
+}
+
+.btn-zoom:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.2);
+  color: var(--accent);
+}
+
+.btn-zoom:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.btn-zoom:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}

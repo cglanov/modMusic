@@ -109,6 +109,25 @@ bpmSlider.addEventListener('input', () => {
   scheduler.setBpm(bpm);
 });
 
+// Per-track zoom controls
+const updateZoomButtons = (trackIdx) => {
+  const state = workspaceManager.getZoomState(trackIdx);
+  if (!state) return;
+  document.querySelectorAll(`.btn-zoom[data-track-index="${trackIdx}"]`).forEach((btn) => {
+    const dir = parseInt(btn.dataset.zoomDir, 10);
+    btn.disabled = dir < 0 ? state.atMin : state.atMax;
+  });
+};
+
+document.querySelectorAll('.btn-zoom').forEach((btn) => {
+  const trackIdx = parseInt(btn.dataset.trackIndex, 10);
+  const dir = parseInt(btn.dataset.zoomDir, 10);
+  btn.addEventListener('click', () => {
+    workspaceManager.zoomTrack(trackIdx, dir);
+    updateZoomButtons(trackIdx);
+  });
+});
+
 // Track 3 open/hide toggle
 const workspaceGrid = document.querySelector('.workspace-grid');
 const trackPanel2 = document.querySelector('.track-panel[data-track-index="2"]');
@@ -123,6 +142,7 @@ function setThirdTrackOpen(isOpen) {
 
   if (isOpen) {
     workspaceManager.initTrack(2);
+    updateZoomButtons(2);
   } else {
     workspaceManager.highlightBlock(2, null);
   }

@@ -12,6 +12,9 @@ import {
 import { createBlockWithShadows, getPickRandomMode } from './blockDefinitions.js';
 
 const WORKSPACE_SCALE = 0.72;
+const MIN_ZOOM_SCALE = 0.4;
+const MAX_ZOOM_SCALE = 1.4;
+const ZOOM_SCALE_SPEED = 1.15;
 const MAX_REPEAT = 64;
 const MAX_EVENTS = 2048;
 const INPUT_VALUE_TYPE = Blockly.ConnectionType?.INPUT_VALUE ?? Blockly.INPUT_VALUE ?? 1;
@@ -29,6 +32,23 @@ let stackContextMenuRegistered = false;
 function countNonShadowDescendants(block) {
   if (!block) return 0;
   return block.getDescendants(false).filter((b) => !b.isShadow()).length;
+}
+
+function getLastBlockInStack(block) {
+  let cur = block;
+  while (cur?.getNextBlock?.()) {
+    cur = cur.getNextBlock();
+  }
+  return cur;
+}
+
+function enforcePickRandomConstraints(rootBlock) {
+  if (!rootBlock?.getDescendants) return;
+  for (const descendant of rootBlock.getDescendants(false)) {
+    if (typeof descendant.enforceModeConstraints_ === 'function') {
+      descendant.enforceModeConstraints_();
+    }
+  }
 }
 
 function registerStackContextMenuItems() {
@@ -368,6 +388,11 @@ export class WorkspaceManager {
     this.activeDrag = null;
     this.lastPointer = { x: 0, y: 0 };
     this.pendingDropOverToolbox = null;
+    this.pendingDropTrackIndex = null;
+    this.pendingDropTarget = null;
+    this.pendingDropCoords = null;
+    this.insertMarker = null;
+    this.slotHighlight = null;
     this.dragHandlersBound = false;
     this.resizeHandlerBound = false;
     this.defaultTrashText = 'Drag blocks here or press Delete to remove';
@@ -397,7 +422,14 @@ export class WorkspaceManager {
       scrollbars: true,
       trashcan: false,
       move: { scrollbars: true, drag: false, wheel: true },
-      zoom: { controls: false, wheel: false, startScale: WORKSPACE_SCALE },
+      zoom: {
+        controls: false,
+        wheel: false,
+        startScale: WORKSPACE_SCALE,
+        minScale: MIN_ZOOM_SCALE,
+        maxScale: MAX_ZOOM_SCALE,
+        scaleSpeed: ZOOM_SCALE_SPEED,
+      },
       renderer: 'zelos',
     });
 
@@ -432,6 +464,73 @@ export class WorkspaceManager {
     });
   }
 
+  zoomTrack(trackIndex, direction) {
+    const ws = this.workspaces[trackIndex];
+    if (!ws) return null;
+
+    ws.zoomCenter(direction > 0 ? 1 : -1);
+    return this.getZoomState(trackIndex);
+  }
+
+  getZoomState(trackIndex) {
+    const ws = this.workspaces[trackIndex];
+    if (!ws) return null;
+
+    return {
+      scale: ws.scale,
+      atMin: ws.scale <= MIN_ZOOM_SCALE + 0.001,
+      atMax: ws.scale >= MAX_ZOOM_SCALE - 0.001,
+    };
+  }
+
+  ensureDropIndicators() {
+    if (!this.insertMarker || !this.insertMarker.isConnected) {
+      this.insertMarker = document.querySelector('.block-insert-marker');
+      if (!this.insertMarker) {
+        this.insertMarker = document.createElement('div');
+        this.insertMarker.className = 'block-insert-marker';
+        document.body.appendChild(this.insertMarker);
+      }
+    }
+    if (!this.slotHighlight || !this.slotHighlight.isConnected) {
+      this.slotHighlight = document.querySelector('.value-slot-highlight');
+      if (!this.slotHighlight) {
+        this.slotHighlight = document.createElement('div');
+        this.slotHighlight.className = 'value-slot-highlight';
+        document.body.appendChild(this.slotHighlight);
+      }
+    }
+  }
+
+  setDropIndicator(target) {
+    this.ensureDropIndicators();
+
+    if (target?.kind === 'command') {
+      this.insertMarker.style.display = 'block';
+      this.insertMarker.style.left = `${target.left}px`;
+      this.insertMarker.style.top = `${target.top}px`;
+      this.insertMarker.style.width = `${target.width}px`;
+      this.slotHighlight.style.display = 'none';
+    } else if (target?.kind === 'value') {
+      this.slotHighlight.style.display = 'block';
+      this.slotHighlight.style.left = `${target.rect.left - 3}px`;
+      this.slotHighlight.style.top = `${target.rect.top - 3}px`;
+      this.slotHighlight.style.width = `${target.rect.right - target.rect.left + 6}px`;
+      this.slotHighlight.style.height = `${target.rect.bottom - target.rect.top + 6}px`;
+      this.insertMarker.style.display = 'none';
+    } else {
+      this.insertMarker.style.display = 'none';
+      this.slotHighlight.style.display = 'none';
+    }
+  }
+
+  clearPendingDrop() {
+    this.pendingDropOverToolbox = null;
+    this.pendingDropTrackIndex = null;
+    this.pendingDropTarget = null;
+    this.pendingDropCoords = null;
+  }
+
   initDeleteDragHandlers() {
     if (this.dragHandlersBound) return;
     this.dragHandlersBound = true;
@@ -444,7 +543,7 @@ export class WorkspaceManager {
     window.addEventListener(
       'pointerdown',
       (e) => {
-        this.pendingDropOverToolbox = null;
+        this.clearPendingDrop();
         this.lastPointer = { x: e.clientX, y: e.clientY };
       },
       true
@@ -455,7 +554,7 @@ export class WorkspaceManager {
       (e) => {
         this.lastPointer = { x: e.clientX, y: e.clientY };
         if (this.activeDrag) {
-          this.updateToolboxDeleteHighlight();
+          this.updateDragTargets();
         }
       },
       true
@@ -465,8 +564,26 @@ export class WorkspaceManager {
       'pointerup',
       (e) => {
         this.lastPointer = { x: e.clientX, y: e.clientY };
-        if (this.activeDrag) {
-          this.pendingDropOverToolbox = this.isPointInToolbox(e.clientX, e.clientY);
+        if (this.activeDrag && !this.activeDrag.cancelled) {
+          const overToolbox = this.isPointInToolbox(e.clientX, e.clientY);
+          this.pendingDropOverToolbox = overToolbox;
+          this.pendingDropCoords = { x: e.clientX, y: e.clientY };
+
+          if (!overToolbox && this.activeDrag.canTransfer) {
+            const targetIdx = this.getTrackIndexAtPoint(
+              e.clientX,
+              e.clientY,
+              this.activeDrag.trackIndex
+            );
+            this.pendingDropTrackIndex = targetIdx;
+            this.pendingDropTarget =
+              targetIdx !== -1
+                ? this.findDropTarget(targetIdx, this.activeDrag.blockType, e.clientX, e.clientY)
+                : null;
+          } else {
+            this.pendingDropTrackIndex = -1;
+            this.pendingDropTarget = null;
+          }
         }
       },
       true
@@ -475,7 +592,7 @@ export class WorkspaceManager {
     window.addEventListener(
       'pointercancel',
       () => {
-        this.pendingDropOverToolbox = false;
+        this.clearPendingDrop();
         this.activeDrag = null;
         this.clearDragVisuals();
       },
@@ -485,7 +602,7 @@ export class WorkspaceManager {
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.activeDrag) {
         this.activeDrag.cancelled = true;
-        this.pendingDropOverToolbox = false;
+        this.clearPendingDrop();
         this.clearDragVisuals();
       }
     });
@@ -498,13 +615,26 @@ export class WorkspaceManager {
     return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
   }
 
-  updateToolboxDeleteHighlight() {
+  getTrackIndexAtPoint(x, y, excludeTrackIndex = -1) {
+    for (const panel of document.querySelectorAll('.track-panel')) {
+      if (panel.hidden) continue;
+      const idx = parseInt(panel.dataset.trackIndex, 10);
+      if (idx === excludeTrackIndex || !this.workspaces[idx]) continue;
+      const rect = panel.getBoundingClientRect();
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+        return idx;
+      }
+    }
+    return -1;
+  }
+
+  updateDragTargets() {
     const toolbox = document.getElementById('toolbox-panel');
     const trashZone = document.getElementById('trash-zone');
-    const overToolbox =
-      Boolean(this.activeDrag && !this.activeDrag.cancelled) &&
-      this.isPointInToolbox(this.lastPointer.x, this.lastPointer.y);
+    const active = Boolean(this.activeDrag && !this.activeDrag.cancelled);
+    const { x, y } = this.lastPointer;
 
+    const overToolbox = active && this.isPointInToolbox(x, y);
     toolbox?.classList.toggle('delete-target', overToolbox);
     if (trashZone) {
       trashZone.classList.toggle('active', overToolbox);
@@ -512,11 +642,28 @@ export class WorkspaceManager {
         ? 'Release to delete block(s)'
         : this.defaultTrashText;
     }
+
+    const targetTrackIdx =
+      active && !overToolbox && this.activeDrag.canTransfer
+        ? this.getTrackIndexAtPoint(x, y, this.activeDrag.trackIndex)
+        : -1;
+
+    document.querySelectorAll('.track-panel').forEach((panel) => {
+      const idx = parseInt(panel.dataset.trackIndex, 10);
+      panel.classList.toggle('drop-target', idx === targetTrackIdx);
+    });
+
+    if (targetTrackIdx !== -1) {
+      const target = this.findDropTarget(targetTrackIdx, this.activeDrag.blockType, x, y);
+      this.setDropIndicator(target);
+    } else {
+      this.setDropIndicator(null);
+    }
   }
 
   clearDragVisuals() {
     document.querySelectorAll('.track-panel').forEach((panel) => {
-      panel.classList.remove('dragging-out', 'dragging-svg-fallback');
+      panel.classList.remove('dragging-out', 'dragging-svg-fallback', 'drop-target');
     });
     const toolbox = document.getElementById('toolbox-panel');
     toolbox?.classList.remove('delete-target');
@@ -526,43 +673,92 @@ export class WorkspaceManager {
       trashZone.classList.remove('active');
       trashZone.textContent = this.defaultTrashText;
     }
+
+    this.setDropIndicator(null);
   }
 
   handleBlockDragEvent(trackIndex, ws, event) {
     const draggedBlockId = event.blockId || event.blocks?.[0]?.id;
 
     if (event.isStart) {
-      this.pendingDropOverToolbox = null;
+      this.clearPendingDrop();
+      const block = draggedBlockId ? ws.getBlockById(draggedBlockId) : null;
+      const canTransfer = Boolean(
+        block && !block.isShadow() && block.type !== 'forever_loop' && block.isDeletable()
+      );
+
+      let serializedState = null;
+      let draggedIds = null;
+      let grabOffset = null;
+
+      if (canTransfer) {
+        serializedState = Blockly.serialization.blocks.save(block, {
+          addCoordinates: false,
+          addInputBlocks: true,
+          addNextBlocks: true,
+          saveIds: false,
+        });
+        draggedIds = new Set(block.getDescendants(false).map((b) => b.id));
+
+        const rect = block.getSvgRoot()?.getBoundingClientRect();
+        const scale = ws.scale || WORKSPACE_SCALE;
+        grabOffset = rect
+          ? {
+              x: Math.max(8, Math.min(200, (this.lastPointer.x - rect.left) / scale)),
+              y: Math.max(8, Math.min(60, (this.lastPointer.y - rect.top) / scale)),
+            }
+          : { x: 40, y: 18 };
+      }
+
       this.activeDrag = {
         trackIndex,
         ws,
         blockId: draggedBlockId,
+        blockType: block?.type || null,
+        canTransfer,
+        serializedState,
+        draggedIds,
+        grabOffset,
         cancelled: false,
       };
 
       const panel = document.querySelector(`.track-panel[data-track-index="${trackIndex}"]`);
       if (panel) {
         panel.classList.add('dragging-out');
-        const block = draggedBlockId ? ws.getBlockById(draggedBlockId) : null;
         if (block && !block.getSvgRoot()?.closest('.blocklyBlockDragSurface')) {
           panel.classList.add('dragging-svg-fallback');
         }
       }
 
-      this.updateToolboxDeleteHighlight();
+      this.updateDragTargets();
       return;
     }
 
     const dragInfo = this.activeDrag;
+    const dropCoords = this.pendingDropCoords || this.lastPointer;
+    const hadCapturedTrack = this.pendingDropTrackIndex !== null;
     const shouldDelete =
-      this.pendingDropOverToolbox ??
-      this.isPointInToolbox(this.lastPointer.x, this.lastPointer.y);
+      this.pendingDropOverToolbox ?? this.isPointInToolbox(dropCoords.x, dropCoords.y);
+    const targetTrackIndex = hadCapturedTrack
+      ? this.pendingDropTrackIndex
+      : !shouldDelete
+        ? this.getTrackIndexAtPoint(dropCoords.x, dropCoords.y, trackIndex)
+        : -1;
+    const dropTarget = hadCapturedTrack
+      ? this.pendingDropTarget
+      : targetTrackIndex !== -1 && dragInfo?.blockType
+        ? this.findDropTarget(targetTrackIndex, dragInfo.blockType, dropCoords.x, dropCoords.y)
+        : null;
 
     this.activeDrag = null;
-    this.pendingDropOverToolbox = null;
+    this.clearPendingDrop();
     this.clearDragVisuals();
 
-    if (dragInfo && !dragInfo.cancelled && dragInfo.trackIndex === trackIndex && shouldDelete) {
+    if (!dragInfo || dragInfo.cancelled || dragInfo.trackIndex !== trackIndex) {
+      return;
+    }
+
+    if (shouldDelete) {
       const targetId = dragInfo.blockId || draggedBlockId;
       const block = targetId ? ws.getBlockById(targetId) : null;
       if (block && !block.isShadow() && block.isDeletable()) {
@@ -574,6 +770,23 @@ export class WorkspaceManager {
         }
         this.onSequenceChange(trackIndex, this.compileTrack(trackIndex));
       }
+      return;
+    }
+
+    if (
+      dragInfo.canTransfer &&
+      targetTrackIndex >= 0 &&
+      targetTrackIndex !== trackIndex &&
+      this.workspaces[targetTrackIndex]
+    ) {
+      this.transferBlockToTrack(
+        trackIndex,
+        targetTrackIndex,
+        { ...dragInfo, blockId: dragInfo.blockId || draggedBlockId },
+        dropCoords.x,
+        dropCoords.y,
+        dropTarget
+      );
     }
   }
 
@@ -747,81 +960,186 @@ export class WorkspaceManager {
     return this.workspaces.indexOf(workspace);
   }
 
+  insertBlockAtTarget(trackIndex, block, clientX, clientY, dropTarget = null, grabOffset = null) {
+    const ws = this.workspaces[trackIndex];
+    const hostEl = document.getElementById(`workspace-${trackIndex}`);
+    if (!ws || !block) return;
+
+    const hostRect = hostEl?.getBoundingClientRect();
+
+    if (dropTarget?.kind === 'value' && block.outputConnection) {
+      const targetConn = dropTarget.connection;
+      const existingTarget = targetConn.targetBlock();
+
+      if (existingTarget && !existingTarget.isShadow()) {
+        targetConn.disconnect();
+        const parentPos = targetConn.getSourceBlock().getRelativeToSurfaceXY();
+        const existingPos = existingTarget.getRelativeToSurfaceXY();
+        existingTarget.moveBy(
+          parentPos.x - existingPos.x + 24,
+          parentPos.y - existingPos.y + 64
+        );
+      }
+
+      targetConn.connect(block.outputConnection);
+      enforcePickRandomConstraints(block);
+    } else if (dropTarget?.kind === 'command' && block.previousConnection) {
+      const targetConn = dropTarget.connection;
+      const tailBlock = getLastBlockInStack(block);
+
+      if (dropTarget.mode === 'after') {
+        const existingNext = targetConn.targetBlock();
+        if (existingNext) {
+          targetConn.disconnect();
+        }
+        targetConn.connect(block.previousConnection);
+        if (existingNext && tailBlock?.nextConnection) {
+          tailBlock.nextConnection.connect(existingNext.previousConnection);
+        }
+      } else if (dropTarget.mode === 'before' && tailBlock?.nextConnection) {
+        const targetBlock = targetConn.getSourceBlock();
+        const targetPos = targetBlock.getRelativeToSurfaceXY();
+        const headPos = block.getRelativeToSurfaceXY();
+        const tailPos = tailBlock.getRelativeToSurfaceXY();
+        const tailOffsetY =
+          tailBlock.nextConnection.getOffsetInBlock?.()?.y ||
+          tailBlock.getHeightWidth?.().height ||
+          48;
+        const totalStackOffsetY = tailPos.y - headPos.y + tailOffsetY;
+        block.moveBy(targetPos.x - headPos.x, targetPos.y - headPos.y - totalStackOffsetY);
+        tailBlock.nextConnection.connect(targetConn);
+      }
+    } else if (
+      typeof clientX === 'number' &&
+      typeof clientY === 'number' &&
+      (!hostRect || clientY >= hostRect.top)
+    ) {
+      const wsCoords = Blockly.utils.svgMath.screenToWsCoordinates(
+        ws,
+        new Blockly.utils.Coordinate(clientX, clientY)
+      );
+      const size = block.getHeightWidth?.() || { width: 120, height: 40 };
+      const curPos = block.getRelativeToSurfaceXY();
+      const offsetX = grabOffset ? grabOffset.x : Math.min(size.width, 240) / 2;
+      const offsetY = grabOffset ? grabOffset.y : Math.min(block.height || size.height, 48) / 2;
+      block.moveBy(
+        Math.max(8, wsCoords.x - offsetX) - curPos.x,
+        Math.max(8, wsCoords.y - offsetY) - curPos.y
+      );
+    } else {
+      const curPos = block.getRelativeToSurfaceXY();
+      block.moveBy(24 - curPos.x, 180 - curPos.y);
+    }
+  }
+
   addBlockFromToolbox(trackIndex, blockType, clientX, clientY, dropTarget = null, options = {}) {
     const ws = this.workspaces[trackIndex];
     const loop = this.loopBlocks[trackIndex];
-    const hostEl = document.getElementById(`workspace-${trackIndex}`);
     if (!ws || !loop) return;
-
-    const hostRect = hostEl?.getBoundingClientRect();
 
     Blockly.Events.setGroup(true);
     try {
       const block = createBlockWithShadows(ws, blockType, options);
-
-      if (dropTarget?.kind === 'value' && block.outputConnection) {
-        const targetConn = dropTarget.connection;
-        const existingTarget = targetConn.targetBlock();
-
-        if (existingTarget && !existingTarget.isShadow()) {
-          targetConn.disconnect();
-          const parentPos = targetConn.getSourceBlock().getRelativeToSurfaceXY();
-          const existingPos = existingTarget.getRelativeToSurfaceXY();
-          existingTarget.moveBy(
-            parentPos.x - existingPos.x + 24,
-            parentPos.y - existingPos.y + 64
-          );
-        }
-
-        targetConn.connect(block.outputConnection);
-        if (typeof block.enforceModeConstraints_ === 'function') {
-          block.enforceModeConstraints_();
-        }
-      } else if (dropTarget?.kind === 'command' && block.previousConnection) {
-        const targetConn = dropTarget.connection;
-
-        if (dropTarget.mode === 'after') {
-          const existingNext = targetConn.targetBlock();
-          if (existingNext) {
-            targetConn.disconnect();
-          }
-          targetConn.connect(block.previousConnection);
-          if (existingNext && block.nextConnection) {
-            block.nextConnection.connect(existingNext.previousConnection);
-          }
-        } else if (dropTarget.mode === 'before' && block.nextConnection) {
-          const targetBlock = targetConn.getSourceBlock();
-          const targetPos = targetBlock.getRelativeToSurfaceXY();
-          const curPos = block.getRelativeToSurfaceXY();
-          const offsetY =
-            block.nextConnection.getOffsetInBlock?.()?.y ||
-            block.getHeightWidth?.().height ||
-            48;
-          block.moveBy(targetPos.x - curPos.x, targetPos.y - curPos.y - offsetY);
-          block.nextConnection.connect(targetConn);
-        }
-      } else if (
-        typeof clientX === 'number' &&
-        typeof clientY === 'number' &&
-        (!hostRect || clientY >= hostRect.top)
-      ) {
-        const wsCoords = Blockly.utils.svgMath.screenToWsCoordinates(
-          ws,
-          new Blockly.utils.Coordinate(clientX, clientY)
-        );
-        const size = block.getHeightWidth?.() || { width: 120, height: 40 };
-        block.moveBy(
-          Math.max(8, wsCoords.x - size.width / 2),
-          Math.max(8, wsCoords.y - size.height / 2)
-        );
-      } else {
-        block.moveBy(24, 180);
-      }
+      this.insertBlockAtTarget(trackIndex, block, clientX, clientY, dropTarget);
     } finally {
       Blockly.Events.setGroup(false);
     }
 
     this.onSequenceChange(trackIndex, this.compileTrack(trackIndex));
+  }
+
+  transferBlockToTrack(srcTrackIndex, targetTrackIndex, dragInfo, clientX, clientY, dropTarget) {
+    const srcWs = this.workspaces[srcTrackIndex];
+    const targetWs = this.workspaces[targetTrackIndex];
+    if (!srcWs || !targetWs) return false;
+
+    const sourceBlock = dragInfo.blockId ? srcWs.getBlockById(dragInfo.blockId) : null;
+    if (
+      !sourceBlock ||
+      sourceBlock.isShadow() ||
+      sourceBlock.type === 'forever_loop' ||
+      !sourceBlock.isDeletable() ||
+      (typeof sourceBlock.isDeadOrDying === 'function' && sourceBlock.isDeadOrDying())
+    ) {
+      return false;
+    }
+
+    const state =
+      dragInfo.serializedState ||
+      Blockly.serialization.blocks.save(sourceBlock, {
+        addCoordinates: false,
+        addInputBlocks: true,
+        addNextBlocks: true,
+        saveIds: false,
+      });
+    if (!state) return false;
+
+    // Append and snap in the target workspace before removing from the source workspace
+    let inserted = null;
+    Blockly.Events.setGroup(true);
+    try {
+      inserted = Blockly.serialization.blocks.append(state, targetWs);
+      if (inserted) {
+        this.insertBlockAtTarget(
+          targetTrackIndex,
+          inserted,
+          clientX,
+          clientY,
+          dropTarget,
+          dragInfo.grabOffset
+        );
+        enforcePickRandomConstraints(inserted);
+      }
+    } finally {
+      Blockly.Events.setGroup(false);
+    }
+
+    if (!inserted) return false;
+
+    // Remove only the dragged sequence from the source track, healing if endDrag re-spliced it
+    Blockly.Events.setGroup(true);
+    try {
+      let tail = sourceBlock;
+      let trailingBlock = null;
+      while (tail?.getNextBlock?.()) {
+        const next = tail.getNextBlock();
+        if (dragInfo.draggedIds && !dragInfo.draggedIds.has(next.id)) {
+          trailingBlock = next;
+          tail.nextConnection?.disconnect();
+          break;
+        }
+        tail = next;
+      }
+
+      const prevConn = sourceBlock.previousConnection?.targetConnection || null;
+      if (prevConn) {
+        prevConn.disconnect();
+      }
+      if (
+        prevConn &&
+        trailingBlock?.previousConnection &&
+        !trailingBlock.previousConnection.isConnected()
+      ) {
+        prevConn.connect(trailingBlock.previousConnection);
+      }
+
+      sourceBlock.dispose(false);
+    } finally {
+      Blockly.Events.setGroup(false);
+    }
+
+    if (Blockly.common?.setMainWorkspace) {
+      Blockly.common.setMainWorkspace(targetWs);
+    }
+    if (Blockly.common?.setSelected) {
+      Blockly.common.setSelected(inserted);
+    } else {
+      inserted.select?.();
+    }
+
+    this.onSequenceChange(srcTrackIndex, this.compileTrack(srcTrackIndex));
+    this.onSequenceChange(targetTrackIndex, this.compileTrack(targetTrackIndex));
+    return true;
   }
 
   compileTrack(trackIndex, runtimeVars = null) {
