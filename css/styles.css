@@ -116,7 +116,7 @@ body {
 .workspace-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: 300px repeat(3, 1fr);
+  grid-template-columns: 340px repeat(3, 1fr);
   gap: 1px;
   background: var(--border);
   min-height: 0;

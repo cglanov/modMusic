@@ -215,13 +215,14 @@ export class WorkspaceManager {
         } else if (block.type === 'hold_chord') {
           const beat = readBeatInput(block, 4);
           const note = readNoteInput(block, 'ROOT');
+          const quality = block.getFieldValue('QUALITY') || 'major';
           ctx.events.push({
             blockId: block.id,
             type: 'hold_chord',
             root: note.pitch,
-            quality: 'major',
+            quality,
             noteOptions: note.noteOptions,
-            notes: note.noteOptions ? null : expandChord(note.pitch, 'major'),
+            notes: note.noteOptions ? null : expandChord(note.pitch, quality),
             durationBeats: beat.value,
             startBeat: ctx.currentBeat,
             velocity: ctx.dynamics,

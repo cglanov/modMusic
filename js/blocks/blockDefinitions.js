@@ -1,4 +1,5 @@
 import {
+  CHORD_QUALITIES,
   DYNAMICS_OPTIONS,
   RANDOM_NOTE_DEFAULTS,
   snapBeatValue,
@@ -87,6 +88,7 @@ export function createBlockWithShadows(workspace, blockType) {
     attachShadow(workspace, block, 'BEATS', 'beat_input', 'NUM', 1);
   } else if (blockType === 'hold_chord') {
     attachShadow(workspace, block, 'ROOT', 'note_input', 'PITCH', 'C4');
+    block.setFieldValue('major', 'QUALITY');
     attachShadow(workspace, block, 'BEATS', 'beat_input', 'NUM', 4);
   } else if (blockType === 'hold_rest') {
     attachShadow(workspace, block, 'BEATS', 'beat_input', 'NUM', 1);
@@ -160,13 +162,16 @@ export function registerMusicBlocks(onPreviewNote) {
   Blockly.Blocks['hold_chord'] = {
     init() {
       this.appendValueInput('ROOT').setCheck('Note').appendField('Hold chord');
+      this.appendDummyInput().appendField(new Blockly.FieldDropdown(CHORD_QUALITIES), 'QUALITY');
       this.appendValueInput('BEATS').setCheck(['Beat', 'Number']).appendField('for');
       this.appendDummyInput().appendField('beats');
       this.setInputsInline(true);
       this.setPreviousStatement(true, null);
       this.setNextStatement(true, null);
       this.setColour(265);
-      this.setTooltip('Hold a chord for a number of beats (snaps to .0, .25, or .5).');
+      this.setTooltip(
+        'Hold a chord with the selected quality for a number of beats (snaps to .0, .25, or .5).'
+      );
     },
   };
 
