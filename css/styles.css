@@ -6,8 +6,6 @@
   --text-main: #f1f5f9;
   --text-muted: #94a3b8;
   --accent: #38bdf8;
-  --note-color: #4f46e5;
-  --rest-color: #0d9488;
   --danger: #ef4444;
 }
 
@@ -118,7 +116,7 @@ body {
 .workspace-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: 240px repeat(3, 1fr);
+  grid-template-columns: 300px repeat(3, 1fr);
   gap: 1px;
   background: var(--border);
   min-height: 0;
@@ -154,23 +152,40 @@ body {
 
 /* Toolbox Panel */
 .toolbox-items {
-  padding: 16px 12px;
+  padding: 14px 10px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   flex: 1;
+  overflow-y: auto;
+  overflow-x: auto;
+}
+
+.toolbox-category {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-top: 8px;
+}
+
+.toolbox-category:first-child {
+  margin-top: 0;
 }
 
 .palette-block {
-  padding: 10px 12px;
-  border-radius: 6px;
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
   cursor: grab;
   user-select: none;
-  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35);
-  transition: transform 0.1s;
+  touch-action: none;
+  transition: transform 0.1s, filter 0.15s;
+}
+
+.palette-block:hover {
+  filter: brightness(1.06);
 }
 
 .palette-block:active {
@@ -178,20 +193,24 @@ body {
   transform: scale(0.98);
 }
 
-.block-note {
-  background: var(--note-color);
+.toolbox-block-host {
+  position: relative;
+  pointer-events: none;
 }
 
-.block-rest {
-  background: var(--rest-color);
+.palette-block .injectionDiv,
+.palette-block .blocklySvg,
+.drag-ghost .injectionDiv,
+.drag-ghost .blocklySvg {
+  background: transparent !important;
+  pointer-events: none;
+  overflow: visible;
 }
 
-.pill {
-  display: inline-block;
-  background: rgba(255, 255, 255, 0.2);
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-weight: 500;
+.palette-block .blocklyMainBackground,
+.drag-ghost .blocklyMainBackground {
+  fill: transparent !important;
+  stroke: none !important;
 }
 
 .trash-zone {
@@ -216,7 +235,7 @@ body {
   position: fixed;
   pointer-events: none;
   z-index: 9999;
-  opacity: 0.9;
+  opacity: 0.92;
   transform: translate(-50%, -50%);
 }
 
@@ -241,20 +260,6 @@ body {
   font-size: 0.78rem;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
-}
-
-.btn-mute {
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 3px 7px;
-  cursor: pointer;
-  font-size: 0.85rem;
-}
-
-.btn-mute.muted {
-  background: rgba(239, 68, 68, 0.2);
-  border-color: var(--danger);
 }
 
 .blockly-host {
@@ -348,29 +353,7 @@ body {
   background: #0284c7;
 }
 
-/* Phase 2: Toolbox Categories & New Block Colors */
-.toolbox-category {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-  margin-top: 6px;
-}
-
-.block-chord {
-  background: #7c3aed;
-}
-
-.block-repeat {
-  background: #d97706;
-}
-
-.block-dynamics {
-  background: #db2777;
-}
-
-/* Phase 2: Track Mixer Row (Mute, Solo, Volume) */
+/* Track Mixer Row (Mute, Solo, Volume) */
 .track-header {
   flex-direction: column;
   align-items: stretch;

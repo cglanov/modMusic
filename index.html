@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PolyBlock Studio</title>
+  <title>CodeMusicStudio</title>
   <link rel="stylesheet" href="css/styles.css" />
   <script src="https://unpkg.com/blockly@11.1.1/blockly.min.js"></script>
   <script src="https://unpkg.com/tone@14.8.49/build/Tone.js"></script>
@@ -12,7 +12,7 @@
   <header class="transport-bar">
     <div class="brand">
       <span class="brand-dot"></span>
-      <h1>PolyBlock Studio</h1>
+      <h1>CodeMusicStudio</h1>
     </div>
 
     <div class="transport-controls">
@@ -30,31 +30,33 @@
   </header>
 
   <main class="workspace-grid">
-    <!-- Panel 1: Shared Block Toolbox -->
+    <!-- Panel 1: Shared Block Toolbox (rendered as real Blockly Zelos blocks) -->
     <aside id="toolbox-panel" class="panel toolbox-panel">
       <div class="panel-header">
         <h2>Blocks</h2>
-        <span class="hint">Drag into a loop</span>
+        <span class="hint">Drag to a track</span>
       </div>
       <div class="toolbox-items">
         <div class="toolbox-category">Notes &amp; Chords</div>
-        <div class="palette-block block-note" data-block-type="hold_note">
-          hold note <span class="pill">C4</span> for <span class="pill">Quarter (1)</span>
-        </div>
-        <div class="palette-block block-chord" data-block-type="hold_chord">
-          hold chord <span class="pill">C4</span> <span class="pill">Major</span> for <span class="pill">Half (2)</span>
-        </div>
-        <div class="palette-block block-rest" data-block-type="hold_rest">
-          hold rest for <span class="pill">Quarter (1)</span>
-        </div>
+        <div class="palette-block" data-block-type="hold_note" title="Drag into a track"></div>
+        <div class="palette-block" data-block-type="hold_chord" title="Drag into a track"></div>
+        <div class="palette-block" data-block-type="hold_rest" title="Drag into a track"></div>
 
         <div class="toolbox-category">Control &amp; Dynamics</div>
-        <div class="palette-block block-repeat" data-block-type="repeat_times">
-          repeat <span class="pill">2</span> times { ... }
-        </div>
-        <div class="palette-block block-dynamics" data-block-type="set_dynamics">
-          set dynamics to <span class="pill">mf</span>
-        </div>
+        <div class="palette-block" data-block-type="repeat_times" title="Drag into a track"></div>
+        <div class="palette-block" data-block-type="set_dynamics" title="Drag into a track"></div>
+
+        <div class="toolbox-category">Random</div>
+        <div
+          class="palette-block"
+          data-block-type="pick_random"
+          title="Drag onto a track, then snap into a beats or repeat slot"
+        ></div>
+        <div
+          class="palette-block"
+          data-block-type="choose_random_note"
+          title="Drag onto a track, then snap into a note or chord slot"
+        ></div>
       </div>
       <div id="trash-zone" class="trash-zone">
         Select a block and press Delete to remove

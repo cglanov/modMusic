@@ -29,7 +29,11 @@ workspaceManager = new WorkspaceManager((trackIndex, seq) => {
   projectState.tracks[trackIndex].totalBeats = seq.totalBeats;
   const readout = document.getElementById(`beats-${trackIndex}`);
   if (readout) {
-    readout.textContent = `${seq.totalBeats} ${seq.totalBeats === 1 ? 'beat' : 'beats'}`;
+    if (seq.hasRandomDuration && seq.minBeats !== seq.maxBeats) {
+      readout.textContent = `${seq.minBeats}–${seq.maxBeats} beats`;
+    } else {
+      readout.textContent = `${seq.totalBeats} ${seq.totalBeats === 1 ? 'beat' : 'beats'}`;
+    }
   }
 });
 workspaceManager.initAll(3);
@@ -85,9 +89,8 @@ document.querySelectorAll('.volume-slider').forEach((slider) => {
 runBtn.addEventListener('click', async () => {
   runBtn.disabled = true;
   stopBtn.disabled = false;
-  const sequences = workspaceManager.compileAll();
   await scheduler.start(
-    sequences,
+    (trackIdx) => workspaceManager.compileTrack(trackIdx),
     (trackIdx, blockId) => workspaceManager.highlightBlock(trackIdx, blockId),
     setStatus
   );
