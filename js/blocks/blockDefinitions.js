@@ -2,10 +2,16 @@ import {
   CHORD_QUALITIES,
   DYNAMICS_OPTIONS,
   RANDOM_NOTE_DEFAULTS,
+  midiToNote,
+  noteToMidi,
   snapBeatValue,
   snapRepeatValue,
 } from '../config/musicConstants.js';
-import { FieldPiano } from './fieldPiano.js';
+import {
+  getVariableDropdownOptions,
+  getVariableNames,
+} from '../state/projectState.js';
+import { FieldPiano, renderPianoPopover } from './fieldPiano.js';
 
 const PLUS_ICON =
   'data:image/svg+xml;utf8,' +
@@ -25,15 +31,88 @@ const MINUS_ICON =
       '</svg>'
   );
 
-function getPickRandomMode(block) {
+/**
+ * Editable pill field accepting either a musical note (e.g. C4, C#4, Db4) or a number.
+ * Opens both inline text entry and a clickable piano popup below the field.
+ */
+class FieldNoteOrNumber extends Blockly.FieldTextInput {
+  constructor(value = 'C4', onPreview = null) {
+    super(String(value));
+    this.onPreview = onPreview;
+    this.spellcheck_ = false;
+  }
+
+  doClassValidation_(newValue) {
+    if (newValue === null || newValue === undefined) return null;
+    const trimmed = String(newValue).trim();
+    if (!trimmed) return null;
+
+    if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+      const num = Number(trimmed);
+      return Number.isFinite(num) ? String(num) : null;
+    }
+
+    const midi = noteToMidi(trimmed);
+    if (midi !== null) {
+      return midiToNote(midi);
+    }
+
+    return null;
+  }
+
+  showEditor_(e) {
+    if (!this.sourceBlock_ || this.sourceBlock_.isInFlyout) return;
+    super.showEditor_(e);
+
+    const contentDiv = Blockly.DropDownDiv.getContentDiv();
+    contentDiv.innerHTML = '';
+
+    const container = document.createElement('div');
+    renderPianoPopover(
+      container,
+      this.getValue() || 'C4',
+      (pitch) => {
+        if (this.htmlInput_) {
+          this.htmlInput_.value = pitch;
+        }
+        this.setValue(pitch);
+        if (this.onPreview) {
+          this.onPreview(pitch, this.getSourceBlock()?.workspace);
+        }
+        Blockly.DropDownDiv.hideIfOwner(this);
+        Blockly.WidgetDiv.hideIfOwner(this);
+      },
+      { preventFocusLoss: true }
+    );
+
+    contentDiv.appendChild(container);
+    Blockly.DropDownDiv.setColour('#1e293b', '#334155');
+    Blockly.DropDownDiv.showPositionedByField(this, () => {});
+  }
+
+  widgetDispose_() {
+    super.widgetDispose_();
+    Blockly.DropDownDiv.hideIfOwner(this);
+  }
+}
+
+export function getPickRandomMode(block) {
   const targetConn = block?.outputConnection?.targetConnection;
-  if (!targetConn) return 'beat';
+  if (!targetConn) return 'number';
   const parentBlock = targetConn.getSourceBlock();
   const parentInput = parentBlock?.inputList?.find((inp) => inp.connection === targetConn);
   if (parentBlock?.type === 'repeat_times' && parentInput?.name === 'TIMES') {
     return 'repeat';
   }
-  return 'beat';
+  if (
+    (parentBlock?.type === 'hold_note' ||
+      parentBlock?.type === 'hold_chord' ||
+      parentBlock?.type === 'hold_rest') &&
+    parentInput?.name === 'BEATS'
+  ) {
+    return 'beat';
+  }
+  return 'number';
 }
 
 function makeBeatValidator() {
@@ -54,32 +133,26 @@ function makeRepeatValidator() {
   };
 }
 
-function makePickRandomValidator(block) {
-  return (newValue) => {
-    if (newValue === null || newValue === undefined || newValue === '') return null;
-    const num = Number(newValue);
-    if (!Number.isFinite(num)) return null;
-    return getPickRandomMode(block) === 'repeat' ? snapRepeatValue(num) : snapBeatValue(num);
-  };
-}
-
 function attachShadow(ws, parentBlock, inputName, shadowType, fieldName, value) {
   const input = parentBlock.getInput(inputName);
   if (!input?.connection) return;
 
   const shadow = ws.newBlock(shadowType);
   shadow.setShadow(true);
-  shadow.setFieldValue(value, fieldName);
+  shadow.setFieldValue(
+    shadowType === 'flex_value_input' ? String(value) : value,
+    fieldName
+  );
   shadow.initSvg();
   shadow.render();
   input.connection.connect(shadow.outputConnection);
   input.connection.setShadowState({
     type: shadowType,
-    fields: { [fieldName]: value },
+    fields: { [fieldName]: shadow.getFieldValue(fieldName) },
   });
 }
 
-export function createBlockWithShadows(workspace, blockType) {
+export function createBlockWithShadows(workspace, blockType, options = {}) {
   const block = workspace.newBlock(blockType);
   block.initSvg();
 
@@ -96,6 +169,24 @@ export function createBlockWithShadows(workspace, blockType) {
     attachShadow(workspace, block, 'TIMES', 'repeat_input', 'NUM', 2);
   } else if (blockType === 'set_dynamics') {
     block.setFieldValue('0.75', 'DYNAMICS');
+  } else if (blockType === 'pick_random') {
+    attachShadow(workspace, block, 'MIN', 'random_bound_input', 'NUM', 1);
+    attachShadow(workspace, block, 'MAX', 'random_bound_input', 'NUM', 4);
+    block.enforceModeConstraints_?.();
+  } else if (blockType === 'operator_add' || blockType === 'operator_subtract') {
+    attachShadow(workspace, block, 'A', 'flex_value_input', 'VAL', 'C4');
+    attachShadow(workspace, block, 'B', 'flex_value_input', 'VAL', '1');
+  } else if (blockType === 'var_set') {
+    const varName = options.varName || getVariableNames()[0] || 'my variable';
+    block.setFieldValue(varName, 'VAR');
+    attachShadow(workspace, block, 'VALUE', 'flex_value_input', 'VAL', 'C4');
+  } else if (blockType === 'var_change') {
+    const varName = options.varName || getVariableNames()[0] || 'my variable';
+    block.setFieldValue(varName, 'VAR');
+    attachShadow(workspace, block, 'DELTA', 'flex_value_input', 'VAL', '1');
+  } else if (blockType === 'var_get') {
+    const varName = options.varName || getVariableNames()[0] || 'my variable';
+    block.setFieldValue(varName, 'VAR');
   }
 
   block.render();
@@ -103,7 +194,7 @@ export function createBlockWithShadows(workspace, blockType) {
 }
 
 export function registerMusicBlocks(onPreviewNote) {
-  // Shadow / Pill Helper Blocks
+  // Rounded Shadow / Pill Helper Blocks
   Blockly.Blocks['note_input'] = {
     init() {
       this.appendDummyInput().appendField(new FieldPiano('C4', onPreviewNote), 'PITCH');
@@ -134,7 +225,29 @@ export function registerMusicBlocks(onPreviewNote) {
     },
   };
 
-  // Main Blocks
+  Blockly.Blocks['random_bound_input'] = {
+    init() {
+      this.appendDummyInput().appendField(
+        new Blockly.FieldNumber(1, -64, 64, 0),
+        'NUM'
+      );
+      this.setOutput(true, ['Number', 'Beat', 'Repeat']);
+      this.setColour(120);
+    },
+  };
+
+  Blockly.Blocks['flex_value_input'] = {
+    init() {
+      this.appendDummyInput().appendField(
+        new FieldNoteOrNumber('C4', onPreviewNote),
+        'VAL'
+      );
+      this.setOutput(true, ['Number', 'Note', 'Beat', 'Repeat']);
+      this.setColour(15);
+    },
+  };
+
+  // Main Command Blocks
   Blockly.Blocks['forever_loop'] = {
     init() {
       this.appendDummyInput().appendField('forever');
@@ -212,19 +325,44 @@ export function registerMusicBlocks(onPreviewNote) {
     },
   };
 
-  // Random Reporter Blocks
+  // Operators & Random Reporter Blocks
+  Blockly.Blocks['operator_add'] = {
+    init() {
+      this.appendValueInput('A').setCheck(['Number', 'Note', 'Beat', 'Repeat']);
+      this.appendValueInput('B').setCheck(['Number', 'Note', 'Beat', 'Repeat']).appendField('+');
+      this.setInputsInline(true);
+      this.setOutput(true, ['Number', 'Note', 'Beat', 'Repeat']);
+      this.setColour(120);
+      this.setTooltip('Add numbers, or shift a note up by semitones (e.g. C4 + 1 = C#4).');
+    },
+  };
+
+  Blockly.Blocks['operator_subtract'] = {
+    init() {
+      this.appendValueInput('A').setCheck(['Number', 'Note', 'Beat', 'Repeat']);
+      this.appendValueInput('B').setCheck(['Number', 'Note', 'Beat', 'Repeat']).appendField('−');
+      this.setInputsInline(true);
+      this.setOutput(true, ['Number', 'Note', 'Beat', 'Repeat']);
+      this.setColour(120);
+      this.setTooltip('Subtract numbers, or shift a note down by semitones (e.g. C4 − 1 = B3).');
+    },
+  };
+
   Blockly.Blocks['pick_random'] = {
     init() {
-      const validator = makePickRandomValidator(this);
-      this.appendDummyInput()
-        .appendField('pick random')
-        .appendField(new Blockly.FieldNumber(1, 0.25, 64, 0, validator), 'MIN')
-        .appendField('to')
-        .appendField(new Blockly.FieldNumber(4, 0.25, 64, 0, validator), 'MAX');
+      this.lastMode_ = null;
+      this.lastMinShadowId_ = null;
+      this.lastMaxShadowId_ = null;
+      this.appendValueInput('MIN')
+        .setCheck(['Number', 'Beat', 'Repeat'])
+        .appendField('pick random');
+      this.appendValueInput('MAX')
+        .setCheck(['Number', 'Beat', 'Repeat'])
+        .appendField('to');
       this.setInputsInline(true);
-      this.setOutput(true, ['Beat', 'Repeat', 'Number']);
+      this.setOutput(true, ['Number', 'Beat', 'Repeat']);
       this.setColour(120);
-      this.setTooltip('Pick a random number of beats (.0, .25, or .5) or whole repeats (> 0).');
+      this.setTooltip('Pick a random value between two numbers or rounded blocks.');
     },
 
     onchange(event) {
@@ -248,30 +386,61 @@ export function registerMusicBlocks(onPreviewNote) {
 
     enforceModeConstraints_() {
       const mode = getPickRandomMode(this);
-      const minLimit = mode === 'repeat' ? 1 : 0.25;
-      const precision = mode === 'repeat' ? 1 : 0;
-      const snapFn = mode === 'repeat' ? snapRepeatValue : snapBeatValue;
+      const minBlock = this.getInputTargetBlock('MIN');
+      const maxBlock = this.getInputTargetBlock('MAX');
 
-      const minField = this.getField('MIN');
-      const maxField = this.getField('MAX');
-      if (!minField || !maxField) return;
+      const minShadowId =
+        minBlock?.isShadow() && minBlock.type === 'random_bound_input' ? minBlock.id : null;
+      const maxShadowId =
+        maxBlock?.isShadow() && maxBlock.type === 'random_bound_input' ? maxBlock.id : null;
 
-      minField.setConstraints(minLimit, 64, precision);
-      maxField.setConstraints(minLimit, 64, precision);
+      if (
+        this.lastMode_ === mode &&
+        this.lastMinShadowId_ === minShadowId &&
+        this.lastMaxShadowId_ === maxShadowId
+      ) {
+        return;
+      }
 
-      const curMin = Number(minField.getValue());
-      const curMax = Number(maxField.getValue());
-      const nextMin = snapFn(curMin, 1);
-      const nextMax = snapFn(curMax, 4);
+      this.lastMode_ = mode;
+      this.lastMinShadowId_ = minShadowId;
+      this.lastMaxShadowId_ = maxShadowId;
 
-      if (curMin !== nextMin) minField.setValue(nextMin);
-      if (curMax !== nextMax) maxField.setValue(nextMax);
+      const applyShadowConstraint = (shadowBlock, fallback) => {
+        if (!shadowBlock || !shadowBlock.isShadow() || shadowBlock.type !== 'random_bound_input') {
+          return;
+        }
+        const field = shadowBlock.getField('NUM');
+        if (!field) return;
 
-      this.setTooltip(
-        mode === 'repeat'
-          ? 'Pick a random whole number of repeats (> 0).'
-          : 'Pick a random number of beats (.0, .25, or .5).'
-      );
+        if (mode === 'repeat') {
+          field.setConstraints(1, 64, 1);
+          field.setValidator(makeRepeatValidator());
+          const cur = Number(field.getValue());
+          const next = snapRepeatValue(cur, fallback);
+          if (cur !== next) field.setValue(next);
+        } else if (mode === 'beat') {
+          field.setConstraints(0.25, 64, 0);
+          field.setValidator(makeBeatValidator());
+          const cur = Number(field.getValue());
+          const next = snapBeatValue(cur, fallback);
+          if (cur !== next) field.setValue(next);
+        } else {
+          field.setConstraints(-64, 64, 0);
+          field.setValidator(null);
+        }
+      };
+
+      applyShadowConstraint(minBlock, 1);
+      applyShadowConstraint(maxBlock, 4);
+
+      if (mode === 'repeat') {
+        this.setTooltip('Pick a random whole number of repeats (> 0).');
+      } else if (mode === 'beat') {
+        this.setTooltip('Pick a random number of beats (.0, .25, or .5).');
+      } else {
+        this.setTooltip('Pick a random value between two numbers or rounded blocks.');
+      }
     },
   };
 
@@ -388,6 +557,49 @@ export function registerMusicBlocks(onPreviewNote) {
           }
         });
       }
+    },
+  };
+
+  // Variable Blocks
+  Blockly.Blocks['var_set'] = {
+    init() {
+      this.appendValueInput('VALUE')
+        .setCheck(['Number', 'Note', 'Beat', 'Repeat'])
+        .appendField('set')
+        .appendField(new Blockly.FieldDropdown(() => getVariableDropdownOptions()), 'VAR')
+        .appendField('to');
+      this.setInputsInline(true);
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(15);
+      this.setTooltip('Set a variable to a note, number, or rounded block.');
+    },
+  };
+
+  Blockly.Blocks['var_change'] = {
+    init() {
+      this.appendValueInput('DELTA')
+        .setCheck(['Number', 'Note', 'Beat', 'Repeat'])
+        .appendField('change')
+        .appendField(new Blockly.FieldDropdown(() => getVariableDropdownOptions()), 'VAR')
+        .appendField('by');
+      this.setInputsInline(true);
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(15);
+      this.setTooltip('Add to a numeric variable, or shift a note variable by semitones.');
+    },
+  };
+
+  Blockly.Blocks['var_get'] = {
+    init() {
+      this.appendDummyInput().appendField(
+        new Blockly.FieldDropdown(() => getVariableDropdownOptions()),
+        'VAR'
+      );
+      this.setOutput(true, ['Number', 'Note', 'Beat', 'Repeat']);
+      this.setColour(15);
+      this.setTooltip('Use the current value stored in this variable.');
     },
   };
 }

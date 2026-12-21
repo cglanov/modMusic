@@ -3,6 +3,7 @@ import { DEFAULT_BPM, DEFAULT_TRACK_INSTRUMENTS } from '../config/musicConstants
 export const projectState = {
   bpm: DEFAULT_BPM,
   isPlaying: false,
+  variables: ['my variable'],
   tracks: DEFAULT_TRACK_INSTRUMENTS.map((instrumentId, index) => ({
     index,
     instrumentId,
@@ -18,4 +19,27 @@ export function isTrackAudible(trackIndex) {
   if (!track || track.muted) return false;
   const anySolo = projectState.tracks.some((t) => t.solo);
   return anySolo ? track.solo : true;
+}
+
+export function getVariableNames() {
+  return projectState.variables;
+}
+
+export function getVariableDropdownOptions() {
+  if (!projectState.variables.length) {
+    return [['my variable', 'my variable']];
+  }
+  return projectState.variables.map((name) => [name, name]);
+}
+
+export function addVariable(rawName) {
+  const name = String(rawName ?? '').trim().replace(/\s+/g, ' ');
+  if (!name) {
+    return { ok: false, reason: 'Enter a variable name.' };
+  }
+  if (projectState.variables.some((v) => v.toLowerCase() === name.toLowerCase())) {
+    return { ok: false, reason: `"${name}" already exists.` };
+  }
+  projectState.variables.push(name);
+  return { ok: true, name };
 }

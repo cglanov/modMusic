@@ -46,17 +46,44 @@
         <div class="palette-block" data-block-type="repeat_times" title="Drag into a track"></div>
         <div class="palette-block" data-block-type="set_dynamics" title="Drag into a track"></div>
 
-        <div class="toolbox-category">Random</div>
+        <div class="toolbox-category">Operators &amp; Random</div>
+        <div
+          class="palette-block"
+          data-block-type="operator_add"
+          title="Add numbers, or shift a note up by semitones (e.g. C4 + 1 = C#4)"
+        ></div>
+        <div
+          class="palette-block"
+          data-block-type="operator_subtract"
+          title="Subtract numbers, or shift a note down by semitones (e.g. C4 - 1 = B3)"
+        ></div>
         <div
           class="palette-block"
           data-block-type="pick_random"
-          title="Drag onto a track or straight into a beats or repeat slot"
+          title="Drag onto a track or straight into a beats, repeat, or value slot"
         ></div>
         <div
           class="palette-block"
           data-block-type="choose_random_note"
           title="Drag onto a track or straight into a note or chord slot"
         ></div>
+
+        <div class="toolbox-category">Variables</div>
+        <div class="var-creator">
+          <input
+            id="new-var-name"
+            class="var-name-input"
+            type="text"
+            maxlength="24"
+            placeholder="New variable name..."
+            aria-label="New variable name"
+          />
+          <button id="add-var-btn" class="btn-add-var" type="button">+ Add</button>
+        </div>
+        <div id="var-feedback" class="var-feedback" aria-live="polite"></div>
+        <div id="variable-pills" class="variable-pills"></div>
+        <div class="palette-block" data-block-type="var_set" title="Set a variable to a note, number, or rounded block"></div>
+        <div class="palette-block" data-block-type="var_change" title="Change a variable by a number (shifts notes by semitones)"></div>
       </div>
       <div id="trash-zone" class="trash-zone">
         Drag blocks here or press Delete to remove

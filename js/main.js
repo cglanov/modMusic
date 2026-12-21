@@ -90,7 +90,7 @@ runBtn.addEventListener('click', async () => {
   runBtn.disabled = true;
   stopBtn.disabled = false;
   await scheduler.start(
-    (trackIdx) => workspaceManager.compileTrack(trackIdx),
+    (trackIdx, trackVars) => workspaceManager.compileTrack(trackIdx, trackVars),
     (trackIdx, blockId) => workspaceManager.highlightBlock(trackIdx, blockId),
     setStatus
   );

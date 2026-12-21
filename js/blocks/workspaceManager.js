@@ -1,18 +1,27 @@
 import {
+  applyMusicOperator,
   expandChord,
+  midiToNote,
+  parseNoteOrNumber,
   pickRandomBeat,
   pickRandomInt,
+  pickRandomNumber,
   snapBeatValue,
   snapRepeatValue,
 } from '../config/musicConstants.js';
-import { createBlockWithShadows } from './blockDefinitions.js';
+import { createBlockWithShadows, getPickRandomMode } from './blockDefinitions.js';
 
 const WORKSPACE_SCALE = 0.85;
+const MAX_REPEAT = 64;
+const MAX_EVENTS = 2048;
 const INPUT_VALUE_TYPE = Blockly.ConnectionType?.INPUT_VALUE ?? Blockly.INPUT_VALUE ?? 1;
 
 const VALUE_OUTPUT_CHECKS = {
-  pick_random: ['Beat', 'Repeat', 'Number'],
+  pick_random: ['Number', 'Beat', 'Repeat'],
   choose_random_note: ['Note'],
+  operator_add: ['Number', 'Note', 'Beat', 'Repeat'],
+  operator_subtract: ['Number', 'Note', 'Beat', 'Repeat'],
+  var_get: ['Number', 'Note', 'Beat', 'Repeat'],
 };
 
 let stackContextMenuRegistered = false;
@@ -168,64 +177,187 @@ function pointToRectDist(px, py, rect) {
   return Math.hypot(dx, dy);
 }
 
-function readBeatInput(block, fallback = 1) {
-  const target = block.getInputTargetBlock('BEATS');
-  if (!target) {
-    return { value: fallback, min: fallback, max: fallback, isRandom: false };
-  }
-  if (target.type === 'pick_random') {
-    const a = snapBeatValue(target.getFieldValue('MIN'), 1);
-    const b = snapBeatValue(target.getFieldValue('MAX'), 4);
-    const lo = Math.min(a, b);
-    const hi = Math.max(a, b);
-    return {
-      value: pickRandomBeat(lo, hi),
-      min: lo,
-      max: hi,
-      isRandom: lo !== hi,
-    };
-  }
-  const value = snapBeatValue(target.getFieldValue('NUM'), fallback);
-  return { value, min: value, max: value, isRandom: false };
-}
+function evaluateValue(block, vars, mode = 'number') {
+  if (!block) return null;
 
-function readRepeatInput(block) {
-  const target = block.getInputTargetBlock('TIMES');
-  if (!target) {
-    return { value: 1, min: 1, max: 1, isRandom: false };
+  if (block.type === 'note_input') {
+    return block.getFieldValue('PITCH') || 'C4';
   }
-  if (target.type === 'pick_random') {
-    const a = snapRepeatValue(target.getFieldValue('MIN'), 1);
-    const b = snapRepeatValue(target.getFieldValue('MAX'), 4);
-    const lo = Math.min(a, b);
-    const hi = Math.max(a, b);
-    return {
-      value: pickRandomInt(lo, hi),
-      min: lo,
-      max: hi,
-      isRandom: lo !== hi,
-    };
+  if (block.type === 'beat_input') {
+    return snapBeatValue(block.getFieldValue('NUM'), 1);
   }
-  const value = snapRepeatValue(target.getFieldValue('NUM'), 1);
-  return { value, min: value, max: value, isRandom: false };
-}
-
-function readNoteInput(block, inputName) {
-  const target = block.getInputTargetBlock(inputName);
-  if (!target) {
-    return { pitch: 'C4', noteOptions: null };
+  if (block.type === 'repeat_input') {
+    return snapRepeatValue(block.getFieldValue('NUM'), 1);
   }
-  if (target.type === 'choose_random_note') {
-    const count = target.itemCount_ || 0;
+  if (block.type === 'random_bound_input') {
+    const num = Number(block.getFieldValue('NUM'));
+    return Number.isFinite(num) ? num : 1;
+  }
+  if (block.type === 'flex_value_input') {
+    const parsed = parseNoteOrNumber(block.getFieldValue('VAL'));
+    return parsed ? parsed.value : 'C4';
+  }
+  if (block.type === 'choose_random_note') {
+    const count = block.itemCount_ || 0;
     const options = [];
     for (let i = 0; i < count; i++) {
-      const val = target.getFieldValue(`NOTE_${i}`);
+      const val = block.getFieldValue(`NOTE_${i}`);
       if (val) options.push(val);
     }
-    if (!options.length) return { pitch: 'C4', noteOptions: null };
-    return { pitch: options[0], noteOptions: options };
+    if (!options.length) return 'C4';
+    return options[Math.floor(Math.random() * options.length)];
   }
-  return { pitch: target.getFieldValue('PITCH') || 'C4', noteOptions: null };
+  if (block.type === 'var_get') {
+    const name = block.getFieldValue('VAR');
+    if (vars.has(name)) {
+      return vars.get(name);
+    }
+    if (mode === 'note') {
+      vars.set(name, 'C4');
+      return 'C4';
+    }
+    return 0;
+  }
+  if (block.type === 'operator_add' || block.type === 'operator_subtract') {
+    const left = evaluateValue(block.getInputTargetBlock('A'), vars, 'number');
+    const right = evaluateValue(block.getInputTargetBlock('B'), vars, 'number');
+    const op = block.type === 'operator_add' ? '+' : '-';
+    return applyMusicOperator(op, left, right);
+  }
+  if (block.type === 'pick_random') {
+    const effectiveMode = mode === 'beat' || mode === 'repeat' ? mode : getPickRandomMode(block);
+    const rawMin = evaluateValue(block.getInputTargetBlock('MIN'), vars, 'number');
+    const rawMax = evaluateValue(block.getInputTargetBlock('MAX'), vars, 'number');
+    const parsedMin = parseNoteOrNumber(rawMin);
+    const parsedMax = parseNoteOrNumber(rawMax);
+    const minNum = parsedMin?.kind === 'number' ? parsedMin.value : 1;
+    const maxNum = parsedMax?.kind === 'number' ? parsedMax.value : 4;
+
+    if (effectiveMode === 'repeat') {
+      return pickRandomInt(minNum, maxNum);
+    }
+    if (effectiveMode === 'beat') {
+      return pickRandomBeat(minNum, maxNum);
+    }
+    return pickRandomNumber(minNum, maxNum);
+  }
+
+  return null;
+}
+
+function readBeatInput(block, vars, fallback = 1) {
+  const target = block.getInputTargetBlock('BEATS');
+  if (!target) return fallback;
+  const val = evaluateValue(target, vars, 'beat');
+  const parsed = parseNoteOrNumber(val);
+  if (parsed?.kind === 'number') {
+    return snapBeatValue(parsed.value, fallback);
+  }
+  return fallback;
+}
+
+function readRepeatInput(block, vars) {
+  const target = block.getInputTargetBlock('TIMES');
+  if (!target) return 1;
+  const val = evaluateValue(target, vars, 'repeat');
+  const parsed = parseNoteOrNumber(val);
+  if (parsed?.kind === 'number') {
+    return Math.min(MAX_REPEAT, snapRepeatValue(parsed.value, 1));
+  }
+  return 1;
+}
+
+function readNoteInput(block, inputName, vars) {
+  const target = block.getInputTargetBlock(inputName);
+  if (!target) return { pitch: 'C4' };
+  const val = evaluateValue(target, vars, 'note');
+  const parsed = parseNoteOrNumber(val);
+  if (parsed?.kind === 'note') {
+    return { pitch: parsed.value };
+  }
+  if (parsed?.kind === 'number' && parsed.value >= 24 && parsed.value <= 108) {
+    return { pitch: midiToNote(parsed.value) };
+  }
+  return { pitch: 'C4' };
+}
+
+function evaluateRangeValue(block, rangeVars, mode = 'number') {
+  if (!block) return { kind: 'number', min: 0, max: 0, isRandom: false };
+
+  if (block.type === 'beat_input') {
+    const v = snapBeatValue(block.getFieldValue('NUM'), 1);
+    return { kind: 'number', min: v, max: v, isRandom: false };
+  }
+  if (block.type === 'repeat_input') {
+    const v = snapRepeatValue(block.getFieldValue('NUM'), 1);
+    return { kind: 'number', min: v, max: v, isRandom: false };
+  }
+  if (block.type === 'random_bound_input') {
+    const n = Number(block.getFieldValue('NUM'));
+    const v = Number.isFinite(n) ? n : 1;
+    return { kind: 'number', min: v, max: v, isRandom: false };
+  }
+  if (block.type === 'flex_value_input') {
+    const parsed = parseNoteOrNumber(block.getFieldValue('VAL'));
+    if (parsed?.kind === 'number') {
+      return { kind: 'number', min: parsed.value, max: parsed.value, isRandom: false };
+    }
+    return { kind: 'note', min: 0, max: 0, isRandom: false };
+  }
+  if (block.type === 'note_input' || block.type === 'choose_random_note') {
+    return { kind: 'note', min: 0, max: 0, isRandom: false };
+  }
+  if (block.type === 'var_get') {
+    const name = block.getFieldValue('VAR');
+    return rangeVars.get(name) || { kind: 'number', min: 0, max: 0, isRandom: false };
+  }
+  if (block.type === 'operator_add' || block.type === 'operator_subtract') {
+    const left = evaluateRangeValue(block.getInputTargetBlock('A'), rangeVars, 'number');
+    const right = evaluateRangeValue(block.getInputTargetBlock('B'), rangeVars, 'number');
+    if (left.kind === 'number' && right.kind === 'number') {
+      if (block.type === 'operator_add') {
+        return {
+          kind: 'number',
+          min: Number((left.min + right.min).toFixed(4)),
+          max: Number((left.max + right.max).toFixed(4)),
+          isRandom: left.isRandom || right.isRandom,
+        };
+      }
+      return {
+        kind: 'number',
+        min: Number((left.min - right.max).toFixed(4)),
+        max: Number((left.max - right.min).toFixed(4)),
+        isRandom: left.isRandom || right.isRandom,
+      };
+    }
+    return { kind: 'note', min: 0, max: 0, isRandom: left.isRandom || right.isRandom };
+  }
+  if (block.type === 'pick_random') {
+    const effectiveMode = mode === 'beat' || mode === 'repeat' ? mode : getPickRandomMode(block);
+    const rMin = evaluateRangeValue(block.getInputTargetBlock('MIN'), rangeVars, 'number');
+    const rMax = evaluateRangeValue(block.getInputTargetBlock('MAX'), rangeVars, 'number');
+    const rawLo = Math.min(rMin.min, rMax.min);
+    const rawHi = Math.max(rMin.max, rMax.max);
+
+    if (effectiveMode === 'repeat') {
+      const lo = snapRepeatValue(rawLo, 1);
+      const hi = snapRepeatValue(rawHi, 4);
+      return { kind: 'number', min: lo, max: hi, isRandom: lo !== hi || rMin.isRandom || rMax.isRandom };
+    }
+    if (effectiveMode === 'beat') {
+      const lo = snapBeatValue(rawLo, 0.25);
+      const hi = snapBeatValue(rawHi, 4);
+      return { kind: 'number', min: lo, max: hi, isRandom: lo !== hi || rMin.isRandom || rMax.isRandom };
+    }
+    return {
+      kind: 'number',
+      min: rawLo,
+      max: rawHi,
+      isRandom: rawLo !== rawHi || rMin.isRandom || rMax.isRandom,
+    };
+  }
+
+  return { kind: 'number', min: 0, max: 0, isRandom: false };
 }
 
 export class WorkspaceManager {
@@ -437,7 +569,7 @@ export class WorkspaceManager {
     const hostRect = hostEl.getBoundingClientRect();
     const outputChecks = VALUE_OUTPUT_CHECKS[blockType];
 
-    // Value / reporter blocks snap directly into compatible value slots
+    // Value / reporter blocks snap directly into compatible (innermost) rounded value slots
     if (outputChecks) {
       let best = null;
       const maxDist = 40;
@@ -468,18 +600,22 @@ export class WorkspaceManager {
           }
 
           const dist = pointToRectDist(clientX, clientY, rect);
+          const area = (rect.right - rect.left) * (rect.bottom - rect.top);
           const centerDist = Math.hypot(
             clientX - (rect.left + rect.right) / 2,
             clientY - (rect.top + rect.bottom) / 2
           );
 
-          if (
-            dist <= maxDist &&
-            (!best ||
-              dist < best.dist - 0.5 ||
-              (Math.abs(dist - best.dist) <= 0.5 && centerDist < best.centerDist))
-          ) {
-            best = { connection: input.connection, rect, dist, centerDist };
+          const isBetter =
+            !best ||
+            dist < best.dist - 0.5 ||
+            (Math.abs(dist - best.dist) <= 0.5 && area < best.area - 4) ||
+            (Math.abs(dist - best.dist) <= 0.5 &&
+              Math.abs(area - best.area) <= 4 &&
+              centerDist < best.centerDist);
+
+          if (dist <= maxDist && isBetter) {
+            best = { connection: input.connection, rect, dist, area, centerDist };
           }
         }
       }
@@ -502,7 +638,6 @@ export class WorkspaceManager {
       if (!svgRoot) continue;
       const blockRect = svgRoot.getBoundingClientRect();
 
-      // Statement mouth (top inner slot of forever_loop or repeat_times)
       const doInput = block.getInput('DO');
       if (doInput?.connection) {
         const conn = doInput.connection;
@@ -520,7 +655,6 @@ export class WorkspaceManager {
         });
       }
 
-      // Seam immediately below this command block
       if (block.nextConnection) {
         const conn = block.nextConnection;
         const pos = getConnectionScreenPos(ws, conn);
@@ -533,7 +667,6 @@ export class WorkspaceManager {
         });
       }
 
-      // Seam immediately above a standalone top-level command block
       if (block.previousConnection && !block.previousConnection.isConnected()) {
         const conn = block.previousConnection;
         const pos = getConnectionScreenPos(ws, conn);
@@ -562,7 +695,6 @@ export class WorkspaceManager {
       }
     }
 
-    // Empty forever_loop: snap cleanly into it when hovering anywhere over the track panel
     if (!best && !loop.getInputTargetBlock('DO')) {
       const conn = loop.getInput('DO')?.connection;
       if (conn) {
@@ -598,7 +730,7 @@ export class WorkspaceManager {
     return this.workspaces.indexOf(workspace);
   }
 
-  addBlockFromToolbox(trackIndex, blockType, clientX, clientY, dropTarget = null) {
+  addBlockFromToolbox(trackIndex, blockType, clientX, clientY, dropTarget = null, options = {}) {
     const ws = this.workspaces[trackIndex];
     const loop = this.loopBlocks[trackIndex];
     const hostEl = document.getElementById(`workspace-${trackIndex}`);
@@ -608,7 +740,7 @@ export class WorkspaceManager {
 
     Blockly.Events.setGroup(true);
     try {
-      const block = createBlockWithShadows(ws, blockType);
+      const block = createBlockWithShadows(ws, blockType, options);
 
       if (dropTarget?.kind === 'value' && block.outputConnection) {
         const targetConn = dropTarget.connection;
@@ -675,34 +807,62 @@ export class WorkspaceManager {
     this.onSequenceChange(trackIndex, this.compileTrack(trackIndex));
   }
 
-  compileTrack(trackIndex) {
+  compileTrack(trackIndex, runtimeVars = null) {
     const loop = this.loopBlocks[trackIndex];
     const firstBlock = loop?.getInputTargetBlock('DO');
+    const vars = runtimeVars instanceof Map ? runtimeVars : new Map();
     const ctx = { events: [], currentBeat: 0, dynamics: 0.75 };
 
-    const measureRange = (startBlock) => {
+    const measureRange = (startBlock, rangeVars) => {
       let min = 0;
       let max = 0;
       let hasRandom = false;
       let block = startBlock;
 
       while (block) {
-        if (block.type === 'repeat_times') {
-          const rep = readRepeatInput(block);
-          const inner = measureRange(block.getInputTargetBlock('DO'));
-          min += inner.min * rep.min;
-          max += inner.max * rep.max;
-          if (rep.isRandom || inner.hasRandom) hasRandom = true;
+        if (block.type === 'var_set') {
+          const name = block.getFieldValue('VAR');
+          const r = evaluateRangeValue(block.getInputTargetBlock('VALUE'), rangeVars, 'number');
+          rangeVars.set(name, r);
+          if (r.isRandom) hasRandom = true;
+        } else if (block.type === 'var_change') {
+          const name = block.getFieldValue('VAR');
+          const cur = rangeVars.get(name) || { kind: 'number', min: 0, max: 0, isRandom: false };
+          const d = evaluateRangeValue(block.getInputTargetBlock('DELTA'), rangeVars, 'number');
+          if (cur.kind === 'number' && d.kind === 'number') {
+            rangeVars.set(name, {
+              kind: 'number',
+              min: Number((cur.min + d.min).toFixed(4)),
+              max: Number((cur.max + d.max).toFixed(4)),
+              isRandom: cur.isRandom || d.isRandom,
+            });
+          } else {
+            rangeVars.set(name, { kind: 'note', min: 0, max: 0, isRandom: cur.isRandom || d.isRandom });
+          }
+          if (d.isRandom) hasRandom = true;
+        } else if (block.type === 'repeat_times') {
+          const rep = evaluateRangeValue(block.getInputTargetBlock('TIMES'), rangeVars, 'repeat');
+          const repMin = rep.kind === 'number' ? Math.min(MAX_REPEAT, snapRepeatValue(rep.min, 1)) : 1;
+          const repMax = rep.kind === 'number' ? Math.min(MAX_REPEAT, snapRepeatValue(rep.max, 1)) : 1;
+          const innerVars = new Map(rangeVars);
+          const inner = measureRange(block.getInputTargetBlock('DO'), innerVars);
+          min += inner.min * repMin;
+          max += inner.max * repMax;
+          if (rep.isRandom || repMin !== repMax || inner.hasRandom) hasRandom = true;
         } else if (block.type === 'hold_note' || block.type === 'hold_rest') {
-          const beat = readBeatInput(block, 1);
-          min += beat.min;
-          max += beat.max;
-          if (beat.isRandom) hasRandom = true;
+          const b = evaluateRangeValue(block.getInputTargetBlock('BEATS'), rangeVars, 'beat');
+          const bMin = b.kind === 'number' ? snapBeatValue(b.min, 1) : 1;
+          const bMax = b.kind === 'number' ? snapBeatValue(b.max, 1) : 1;
+          min += bMin;
+          max += bMax;
+          if (b.isRandom || bMin !== bMax) hasRandom = true;
         } else if (block.type === 'hold_chord') {
-          const beat = readBeatInput(block, 4);
-          min += beat.min;
-          max += beat.max;
-          if (beat.isRandom) hasRandom = true;
+          const b = evaluateRangeValue(block.getInputTargetBlock('BEATS'), rangeVars, 'beat');
+          const bMin = b.kind === 'number' ? snapBeatValue(b.min, 4) : 4;
+          const bMax = b.kind === 'number' ? snapBeatValue(b.max, 4) : 4;
+          min += bMin;
+          max += bMax;
+          if (b.isRandom || bMin !== bMax) hasRandom = true;
         }
         block = block.getNextBlock();
       }
@@ -716,60 +876,68 @@ export class WorkspaceManager {
 
     const walkChain = (startBlock) => {
       let block = startBlock;
-      while (block) {
-        if (block.type === 'repeat_times') {
-          const rep = readRepeatInput(block);
+      while (block && ctx.events.length < MAX_EVENTS) {
+        if (block.type === 'var_set') {
+          const name = block.getFieldValue('VAR');
+          const val = evaluateValue(block.getInputTargetBlock('VALUE'), vars, 'number');
+          vars.set(name, val ?? 0);
+        } else if (block.type === 'var_change') {
+          const name = block.getFieldValue('VAR');
+          const current = vars.has(name) ? vars.get(name) : 0;
+          const delta = evaluateValue(block.getInputTargetBlock('DELTA'), vars, 'number');
+          vars.set(name, applyMusicOperator('+', current, delta ?? 0));
+        } else if (block.type === 'repeat_times') {
+          const rep = readRepeatInput(block, vars);
           const inner = block.getInputTargetBlock('DO');
-          for (let r = 0; r < rep.value; r++) {
+          for (let r = 0; r < rep && ctx.events.length < MAX_EVENTS; r++) {
             walkChain(inner);
           }
         } else if (block.type === 'set_dynamics') {
           ctx.dynamics = parseFloat(block.getFieldValue('DYNAMICS') || '0.75');
         } else if (block.type === 'hold_note') {
-          const beat = readBeatInput(block, 1);
-          const note = readNoteInput(block, 'PITCH');
+          const beats = readBeatInput(block, vars, 1);
+          const note = readNoteInput(block, 'PITCH', vars);
           ctx.events.push({
             blockId: block.id,
             type: 'hold_note',
             pitch: note.pitch,
-            noteOptions: note.noteOptions,
-            durationBeats: beat.value,
+            durationBeats: beats,
             startBeat: ctx.currentBeat,
             velocity: ctx.dynamics,
           });
-          ctx.currentBeat += beat.value;
+          ctx.currentBeat += beats;
         } else if (block.type === 'hold_chord') {
-          const beat = readBeatInput(block, 4);
-          const note = readNoteInput(block, 'ROOT');
+          const beats = readBeatInput(block, vars, 4);
+          const note = readNoteInput(block, 'ROOT', vars);
           const quality = block.getFieldValue('QUALITY') || 'major';
           ctx.events.push({
             blockId: block.id,
             type: 'hold_chord',
             root: note.pitch,
             quality,
-            noteOptions: note.noteOptions,
-            notes: note.noteOptions ? null : expandChord(note.pitch, quality),
-            durationBeats: beat.value,
+            notes: expandChord(note.pitch, quality),
+            durationBeats: beats,
             startBeat: ctx.currentBeat,
             velocity: ctx.dynamics,
           });
-          ctx.currentBeat += beat.value;
+          ctx.currentBeat += beats;
         } else if (block.type === 'hold_rest') {
-          const beat = readBeatInput(block, 1);
+          const beats = readBeatInput(block, vars, 1);
           ctx.events.push({
             blockId: block.id,
             type: 'hold_rest',
-            durationBeats: beat.value,
+            durationBeats: beats,
             startBeat: ctx.currentBeat,
             velocity: 0,
           });
-          ctx.currentBeat += beat.value;
+          ctx.currentBeat += beats;
         }
         block = block.getNextBlock();
       }
     };
 
-    const range = measureRange(firstBlock);
+    const previewVars = new Map(vars);
+    const range = measureRange(firstBlock, previewVars);
     walkChain(firstBlock);
 
     return {

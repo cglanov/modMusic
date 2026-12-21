@@ -166,7 +166,7 @@ body {
   padding: 14px 10px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   flex: 1;
   overflow-y: auto;
   overflow-x: auto;
@@ -183,6 +183,62 @@ body {
 
 .toolbox-category:first-child {
   margin-top: 0;
+}
+
+/* Variable Creator & Pills */
+.var-creator {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.var-name-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-app);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 0.8rem;
+}
+
+.var-name-input:focus {
+  outline: none;
+  border-color: #f97316;
+}
+
+.btn-add-var {
+  background: #f97316;
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-add-var:hover {
+  background: #fb923c;
+}
+
+.var-feedback {
+  font-size: 0.72rem;
+  color: #fca5a5;
+  min-height: 0;
+}
+
+.var-feedback:empty {
+  display: none;
+}
+
+.variable-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
 
 .palette-block {

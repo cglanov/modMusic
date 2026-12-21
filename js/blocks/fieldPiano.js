@@ -7,6 +7,96 @@ const BLACK_NOTES = [
   { note: 'A#', leftPx: 159 },
 ];
 
+export function renderPianoPopover(
+  container,
+  currentPitch,
+  onSelect,
+  { preventFocusLoss = false } = {}
+) {
+  container.className = 'piano-popover';
+
+  const normalized = typeof currentPitch === 'string' ? currentPitch.trim() : '';
+  const match = normalized.match(/^([A-G]#?)(\d)$/i);
+  let octave = match ? Math.max(2, Math.min(6, parseInt(match[2], 10))) : 4;
+
+  if (preventFocusLoss) {
+    const keepFocus = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    container.addEventListener('pointerdown', keepFocus);
+    container.addEventListener('mousedown', keepFocus);
+  }
+
+  const renderKeyboard = () => {
+    container.innerHTML = '';
+
+    const bar = document.createElement('div');
+    bar.className = 'piano-octave-bar';
+
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'piano-octave-btn';
+    downBtn.textContent = '◀';
+    downBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (octave > 2) {
+        octave--;
+        renderKeyboard();
+      }
+    };
+
+    const label = document.createElement('span');
+    label.textContent = `Octave ${octave}`;
+
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'piano-octave-btn';
+    upBtn.textContent = '▶';
+    upBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (octave < 6) {
+        octave++;
+        renderKeyboard();
+      }
+    };
+
+    bar.append(downBtn, label, upBtn);
+    container.appendChild(bar);
+
+    const keysDiv = document.createElement('div');
+    keysDiv.className = 'piano-keys';
+
+    WHITE_NOTES.forEach((n) => {
+      const pitch = `${n}${octave}`;
+      const key = document.createElement('div');
+      key.className = 'piano-key-white' + (currentPitch === pitch ? ' selected' : '');
+      key.textContent = n;
+      key.onclick = (e) => {
+        e.stopPropagation();
+        onSelect(pitch);
+      };
+      keysDiv.appendChild(key);
+    });
+
+    BLACK_NOTES.forEach(({ note, leftPx }) => {
+      const pitch = `${note}${octave}`;
+      const key = document.createElement('div');
+      key.className = 'piano-key-black' + (currentPitch === pitch ? ' selected' : '');
+      key.style.left = `${leftPx}px`;
+      key.onclick = (e) => {
+        e.stopPropagation();
+        onSelect(pitch);
+      };
+      keysDiv.appendChild(key);
+    });
+
+    container.appendChild(keysDiv);
+  };
+
+  renderKeyboard();
+}
+
 export class FieldPiano extends Blockly.Field {
   constructor(value = 'C4', onPreview = null) {
     super(value);
@@ -22,75 +112,9 @@ export class FieldPiano extends Blockly.Field {
     const contentDiv = Blockly.DropDownDiv.getContentDiv();
     contentDiv.innerHTML = '';
 
-    const current = this.getValue() || 'C4';
-    const match = current.match(/^([A-G]#?)(\d)$/);
-    let octave = match ? parseInt(match[2], 10) : 4;
-
     const container = document.createElement('div');
-    container.className = 'piano-popover';
+    renderPianoPopover(container, this.getValue() || 'C4', (pitch) => this.selectPitch(pitch));
 
-    const renderKeyboard = () => {
-      container.innerHTML = '';
-
-      const bar = document.createElement('div');
-      bar.className = 'piano-octave-bar';
-
-      const downBtn = document.createElement('button');
-      downBtn.className = 'piano-octave-btn';
-      downBtn.textContent = '◀';
-      downBtn.onclick = (e) => {
-        e.stopPropagation();
-        if (octave > 2) {
-          octave--;
-          renderKeyboard();
-        }
-      };
-
-      const label = document.createElement('span');
-      label.textContent = `Octave ${octave}`;
-
-      const upBtn = document.createElement('button');
-      upBtn.className = 'piano-octave-btn';
-      upBtn.textContent = '▶';
-      upBtn.onclick = (e) => {
-        e.stopPropagation();
-        if (octave < 6) {
-          octave++;
-          renderKeyboard();
-        }
-      };
-
-      bar.append(downBtn, label, upBtn);
-      container.appendChild(bar);
-
-      const keysDiv = document.createElement('div');
-      keysDiv.className = 'piano-keys';
-
-      WHITE_NOTES.forEach((n) => {
-        const pitch = `${n}${octave}`;
-        const key = document.createElement('div');
-        key.className = 'piano-key-white' + (this.getValue() === pitch ? ' selected' : '');
-        key.textContent = n;
-        key.onclick = () => this.selectPitch(pitch);
-        keysDiv.appendChild(key);
-      });
-
-      BLACK_NOTES.forEach(({ note, leftPx }) => {
-        const pitch = `${note}${octave}`;
-        const key = document.createElement('div');
-        key.className = 'piano-key-black' + (this.getValue() === pitch ? ' selected' : '');
-        key.style.left = `${leftPx}px`;
-        key.onclick = (e) => {
-          e.stopPropagation();
-          this.selectPitch(pitch);
-        };
-        keysDiv.appendChild(key);
-      });
-
-      container.appendChild(keysDiv);
-    };
-
-    renderKeyboard();
     contentDiv.appendChild(container);
     Blockly.DropDownDiv.setColour('#1e293b', '#334155');
     Blockly.DropDownDiv.showPositionedByField(this, () => {});

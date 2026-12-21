@@ -6,6 +6,7 @@ class PolymetricScheduler {
   constructor() {
     this.scheduledIds = new Set();
     this.sessionId = 0;
+    this.trackVars = [];
   }
 
   async start(compileTrackFn, onHighlight, onStatus) {
@@ -22,11 +23,12 @@ class PolymetricScheduler {
 
     Tone.Transport.bpm.value = projectState.bpm;
     const ppq = Tone.Transport.PPQ;
+    this.trackVars = projectState.tracks.map(() => new Map());
 
     const scheduleIteration = (trackIndex, startTick) => {
       if (!projectState.isPlaying || sessionId !== this.sessionId) return;
 
-      const seq = compileTrackFn(trackIndex);
+      const seq = compileTrackFn(trackIndex, this.trackVars[trackIndex]);
       if (!seq || !seq.events.length || seq.totalBeats <= 0) return;
 
       const loopTicks = Math.max(1, Math.round(seq.totalBeats * ppq));
@@ -44,18 +46,9 @@ class PolymetricScheduler {
 
           if (isTrackAudible(trackIndex)) {
             if (ev.type === 'hold_note') {
-              const pitch = ev.noteOptions?.length
-                ? ev.noteOptions[Math.floor(Math.random() * ev.noteOptions.length)]
-                : ev.pitch;
-              instrumentBank.playNote(track.instrumentId, pitch, durationSec, time, finalVelocity);
+              instrumentBank.playNote(track.instrumentId, ev.pitch, durationSec, time, finalVelocity);
             } else if (ev.type === 'hold_chord') {
-              const hasRandom = Boolean(ev.noteOptions?.length);
-              const root = hasRandom
-                ? ev.noteOptions[Math.floor(Math.random() * ev.noteOptions.length)]
-                : ev.root;
-              const notes = hasRandom || !ev.notes?.length
-                ? expandChord(root, ev.quality || 'major')
-                : ev.notes;
+              const notes = ev.notes?.length ? ev.notes : expandChord(ev.root, ev.quality || 'major');
               instrumentBank.playChord(track.instrumentId, notes, durationSec, time, finalVelocity);
             }
           }
@@ -96,6 +89,7 @@ class PolymetricScheduler {
     Tone.Transport.cancel();
     this.scheduledIds.forEach((id) => Tone.Transport.clear(id));
     this.scheduledIds.clear();
+    this.trackVars = [];
     instrumentBank.stopAll();
     projectState.isPlaying = false;
 
