@@ -186,10 +186,13 @@ export function initToolboxBridge(workspaceManager) {
     }
   });
 
-  if (pillsContainer) {
+  const refreshVariablePills = () => {
+    if (!pillsContainer) return;
     pillsContainer.innerHTML = '';
     getVariableNames().forEach((name) => appendVariablePill(name));
-  }
+  };
+
+  refreshVariablePills();
 
   const handleCreateVariable = () => {
     if (!newVarInput) return;
@@ -216,4 +219,6 @@ export function initToolboxBridge(workspaceManager) {
   newVarInput?.addEventListener('input', () => {
     if (varFeedback) varFeedback.textContent = '';
   });
+
+  return { refreshVariablePills };
 }
