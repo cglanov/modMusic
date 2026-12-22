@@ -28,6 +28,12 @@
       <button id="add-track-btn" class="btn btn-track" type="button" title="Open a third workspace panel">
         + Add Track 3
       </button>
+      <button id="save-project-btn" class="btn btn-save" type="button" title="Save project to browser storage">
+        Save
+      </button>
+      <button id="load-project-btn" class="btn btn-load" type="button" title="Load a saved project">
+        Load
+      </button>
     </div>
 
     <div id="audio-status" class="audio-status">Ready</div>
@@ -161,6 +167,37 @@
       </div>
     </section>
   </main>
+
+  <!-- Save Project Modal -->
+  <div id="save-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="save-modal-title">
+      <h2 id="save-modal-title">Save Project</h2>
+      <p class="modal-subtitle">Name your piece of music, or leave blank for a random title.</p>
+      <input
+        id="save-title-input"
+        class="modal-input"
+        type="text"
+        maxlength="80"
+        placeholder="Enter a title..."
+        aria-label="Project title"
+      />
+      <div class="modal-actions">
+        <button id="save-cancel-btn" class="btn btn-muted" type="button">Cancel</button>
+        <button id="save-confirm-btn" class="btn btn-primary" type="button">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Load Project Modal -->
+  <div id="load-modal" class="modal-backdrop" hidden>
+    <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="load-modal-title">
+      <div class="modal-header-row">
+        <h2 id="load-modal-title">Load Project</h2>
+        <button id="load-close-btn" class="btn-close-track" type="button" aria-label="Close">×</button>
+      </div>
+      <div id="saved-projects-list" class="saved-projects-list"></div>
+    </div>
+  </div>
 
   <script type="module" src="js/main.js"></script>
 </body>
