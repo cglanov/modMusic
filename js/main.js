@@ -1,5 +1,12 @@
 import { INSTRUMENTS } from './config/musicConstants.js';
-import { projectState } from './state/projectState.js';
+import { projectState, setVariables } from './state/projectState.js';
+import {
+  deleteSavedProject,
+  generateRandomTitle,
+  getSavedProject,
+  listSavedProjects,
+  saveProject,
+} from './state/projectStorage.js';
 import { instrumentBank } from './audio/instrumentBank.js';
 import { scheduler } from './audio/scheduler.js';
 import { registerMusicBlocks } from './blocks/blockDefinitions.js';
@@ -38,7 +45,7 @@ workspaceManager = new WorkspaceManager((trackIndex, seq) => {
 });
 workspaceManager.initAll(projectState.visibleTrackCount);
 
-initToolboxBridge(workspaceManager);
+const toolboxBridge = initToolboxBridge(workspaceManager);
 
 // Instrument dropdowns
 document.querySelectorAll('.instrument-select').forEach((select) => {
@@ -153,3 +160,197 @@ function setThirdTrackOpen(isOpen) {
 
 addTrackBtn?.addEventListener('click', () => setThirdTrackOpen(true));
 closeTrack2Btn?.addEventListener('click', () => setThirdTrackOpen(false));
+
+// Save & Load Projects (localStorage)
+const saveProjectBtn = document.getElementById('save-project-btn');
+const loadProjectBtn = document.getElementById('load-project-btn');
+const saveModal = document.getElementById('save-modal');
+const saveTitleInput = document.getElementById('save-title-input');
+const saveCancelBtn = document.getElementById('save-cancel-btn');
+const saveConfirmBtn = document.getElementById('save-confirm-btn');
+const loadModal = document.getElementById('load-modal');
+const loadCloseBtn = document.getElementById('load-close-btn');
+const savedProjectsList = document.getElementById('saved-projects-list');
+
+let pendingRandomTitle = '';
+
+function buildProjectSnapshot() {
+  return {
+    version: 1,
+    bpm: projectState.bpm,
+    visibleTrackCount: projectState.visibleTrackCount,
+    variables: [...projectState.variables],
+    tracks: projectState.tracks.map((t) => ({
+      instrumentId: t.instrumentId,
+      muted: t.muted,
+      solo: t.solo,
+      volume: t.volume,
+    })),
+    workspaces: workspaceManager.serializeWorkspaces(),
+  };
+}
+
+function applyProjectSnapshot(snapshot) {
+  if (!snapshot) return;
+
+  if (projectState.isPlaying) {
+    scheduler.stop((trackIdx, blockId) => workspaceManager.highlightBlock(trackIdx, blockId));
+    runBtn.disabled = false;
+    stopBtn.disabled = true;
+  }
+
+  // BPM
+  const bpm = Number.isFinite(snapshot.bpm) ? snapshot.bpm : 120;
+  bpmSlider.value = bpm;
+  bpmValue.textContent = bpm;
+  scheduler.setBpm(bpm);
+
+  // Variables (must be restored before loading Blockly workspaces)
+  setVariables(snapshot.variables);
+  toolboxBridge.refreshVariablePills();
+
+  // Track 3 visibility (initialize Track 3 if needed before loading its blocks)
+  const shouldOpenThird = snapshot.visibleTrackCount === 3;
+  setThirdTrackOpen(shouldOpenThird);
+
+  // Track mixer & instruments
+  if (Array.isArray(snapshot.tracks)) {
+    snapshot.tracks.forEach((savedTrack, idx) => {
+      const track = projectState.tracks[idx];
+      if (!track || !savedTrack) return;
+
+      track.instrumentId = savedTrack.instrumentId || track.instrumentId;
+      track.muted = Boolean(savedTrack.muted);
+      track.solo = Boolean(savedTrack.solo);
+      track.volume = typeof savedTrack.volume === 'number' ? savedTrack.volume : 0.85;
+
+      const select = document.querySelector(`.instrument-select[data-track-index="${idx}"]`);
+      if (select) select.value = track.instrumentId;
+
+      const muteBtn = document.querySelector(`.btn-mute[data-track-index="${idx}"]`);
+      muteBtn?.classList.toggle('muted', track.muted);
+
+      const soloBtn = document.querySelector(`.btn-solo[data-track-index="${idx}"]`);
+      soloBtn?.classList.toggle('soloed', track.solo);
+
+      const volSlider = document.querySelector(`.volume-slider[data-track-index="${idx}"]`);
+      if (volSlider) volSlider.value = Math.round(track.volume * 100);
+
+      if (idx < projectState.visibleTrackCount) {
+        instrumentBank.ensureLoaded(track.instrumentId, setStatus);
+      }
+    });
+  }
+
+  // Blockly workspaces
+  workspaceManager.loadWorkspaces(snapshot.workspaces || []);
+}
+
+function openSaveModal() {
+  pendingRandomTitle = generateRandomTitle();
+  saveTitleInput.value = '';
+  saveTitleInput.placeholder = `Leave blank for: ${pendingRandomTitle}`;
+  saveModal.hidden = false;
+  saveTitleInput.focus();
+}
+
+function closeSaveModal() {
+  saveModal.hidden = true;
+}
+
+function confirmSave() {
+  const chosenTitle = saveTitleInput.value.trim() || pendingRandomTitle;
+  const saved = saveProject(chosenTitle, buildProjectSnapshot());
+  closeSaveModal();
+  setStatus(`Saved "${saved.title}"`);
+}
+
+function renderSavedProjectsList() {
+  const projects = listSavedProjects();
+  savedProjectsList.innerHTML = '';
+
+  if (!projects.length) {
+    const empty = document.createElement('div');
+    empty.className = 'saved-projects-empty';
+    empty.textContent = 'No saved projects yet.';
+    savedProjectsList.appendChild(empty);
+    return;
+  }
+
+  projects.forEach((proj) => {
+    const item = document.createElement('div');
+    item.className = 'saved-project-item';
+
+    const info = document.createElement('div');
+    info.className = 'saved-project-info';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'saved-project-title';
+    titleEl.textContent = proj.title;
+
+    const dateStr = proj.savedAt ? new Date(proj.savedAt).toLocaleString() : '';
+    const bpmStr = proj.data?.bpm ? `${proj.data.bpm} BPM` : '';
+    const trackCount = proj.data?.visibleTrackCount || 2;
+    const metaEl = document.createElement('div');
+    metaEl.className = 'saved-project-meta';
+    metaEl.textContent = [bpmStr, `${trackCount} tracks`, dateStr].filter(Boolean).join(' • ');
+
+    info.append(titleEl, metaEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'saved-project-actions';
+
+    const loadBtn = document.createElement('button');
+    loadBtn.type = 'button';
+    loadBtn.className = 'btn btn-primary';
+    loadBtn.textContent = 'Load';
+    loadBtn.addEventListener('click', () => {
+      const full = getSavedProject(proj.id);
+      if (full?.data) {
+        applyProjectSnapshot(full.data);
+        loadModal.hidden = true;
+        setStatus(`Loaded "${full.title}"`);
+      }
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-secondary';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', () => {
+      deleteSavedProject(proj.id);
+      renderSavedProjectsList();
+    });
+
+    actions.append(loadBtn, delBtn);
+    item.append(info, actions);
+    savedProjectsList.appendChild(item);
+  });
+}
+
+saveProjectBtn?.addEventListener('click', openSaveModal);
+saveCancelBtn?.addEventListener('click', closeSaveModal);
+saveConfirmBtn?.addEventListener('click', confirmSave);
+saveTitleInput?.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    confirmSave();
+  } else if (e.key === 'Escape') {
+    closeSaveModal();
+  }
+});
+saveModal?.addEventListener('click', (e) => {
+  if (e.target === saveModal) closeSaveModal();
+});
+
+loadProjectBtn?.addEventListener('click', () => {
+  renderSavedProjectsList();
+  loadModal.hidden = false;
+});
+loadCloseBtn?.addEventListener('click', () => {
+  loadModal.hidden = true;
+});
+loadModal?.addEventListener('click', (e) => {
+  if (e.target === loadModal) loadModal.hidden = true;
+});
