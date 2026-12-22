@@ -1188,6 +1188,44 @@ export class WorkspaceManager {
     return true;
   }
 
+  serializeWorkspaces() {
+    return this.workspaces.map((ws) =>
+      ws ? Blockly.serialization.workspaces.save(ws) : null
+    );
+  }
+
+  loadWorkspaces(serializedList = []) {
+    for (let i = 0; i < this.workspaces.length; i++) {
+      const ws = this.workspaces[i];
+      if (!ws) continue;
+
+      const state = serializedList[i];
+      Blockly.Events.disable();
+      try {
+        if (state && typeof state === 'object') {
+          Blockly.serialization.workspaces.load(state, ws);
+        } else {
+          ws.clear();
+        }
+
+        let loop = ws.getBlocksByType('forever_loop', false)[0];
+        if (!loop) {
+          loop = ws.newBlock('forever_loop');
+          loop.initSvg();
+          loop.render();
+          loop.moveBy(16, 16);
+        }
+        this.loopBlocks[i] = loop;
+
+        ws.getTopBlocks(false).forEach((top) => enforcePickRandomConstraints(top));
+      } finally {
+        Blockly.Events.enable();
+      }
+
+      this.onSequenceChange(i, this.compileTrack(i));
+    }
+  }
+
   compileTrack(trackIndex, runtimeVars = null) {
     const loop = this.loopBlocks[trackIndex];
     const firstBlock = loop?.getInputTargetBlock('DO');
