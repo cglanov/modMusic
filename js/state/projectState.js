@@ -47,3 +47,12 @@ export function addVariable(rawName) {
   projectState.variables.push(name);
   return { ok: true, name };
 }
+
+export function setVariables(rawNames) {
+  const cleaned = Array.isArray(rawNames)
+    ? rawNames
+        .map((n) => String(n ?? '').trim().replace(/\s+/g, ' '))
+        .filter(Boolean)
+    : [];
+  projectState.variables = cleaned.length ? [...new Set(cleaned)] : ['my variable'];
+}
