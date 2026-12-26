@@ -1194,7 +1194,7 @@ export class WorkspaceManager {
     );
   }
 
-  loadWorkspaces(serializedList = []) {
+loadWorkspaces(serializedList = []) {
     for (let i = 0; i < this.workspaces.length; i++) {
       const ws = this.workspaces[i];
       if (!ws) continue;
@@ -1202,13 +1202,18 @@ export class WorkspaceManager {
       const state = serializedList[i];
       Blockly.Events.disable();
       try {
+        for (const topBlock of [...ws.getTopBlocks(false)]) {
+          topBlock.setDeletable(true);
+          topBlock.dispose(false);
+        }
+        ws.clear();
+
         if (state && typeof state === 'object') {
           Blockly.serialization.workspaces.load(state, ws);
-        } else {
-          ws.clear();
         }
 
-        let loop = ws.getBlocksByType('forever_loop', false)[0];
+        const loops = ws.getBlocksByType('forever_loop', false);
+        let loop = loops.find((b) => b.getInputTargetBlock('DO')) || loops[0];
         if (!loop) {
           loop = ws.newBlock('forever_loop');
           loop.initSvg();
