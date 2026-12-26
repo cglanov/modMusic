@@ -27,6 +27,41 @@ const VALUE_OUTPUT_CHECKS = {
   var_get: ['Number', 'Note', 'Beat', 'Repeat'],
 };
 
+const DEFAULT_VALUE_SHADOWS = {
+  hold_note: {
+    PITCH: ['note_input', 'PITCH', 'C4'],
+    BEATS: ['beat_input', 'NUM', 1],
+  },
+  hold_chord: {
+    ROOT: ['note_input', 'PITCH', 'C4'],
+    BEATS: ['beat_input', 'NUM', 4],
+  },
+  hold_rest: {
+    BEATS: ['beat_input', 'NUM', 1],
+  },
+  repeat_times: {
+    TIMES: ['repeat_input', 'NUM', 2],
+  },
+  pick_random: {
+    MIN: ['random_bound_input', 'NUM', 1],
+    MAX: ['random_bound_input', 'NUM', 4],
+  },
+  operator_add: {
+    A: ['flex_value_input', 'VAL', 'C4'],
+    B: ['flex_value_input', 'VAL', '1'],
+  },
+  operator_subtract: {
+    A: ['flex_value_input', 'VAL', 'C4'],
+    B: ['flex_value_input', 'VAL', '1'],
+  },
+  var_set: {
+    VALUE: ['flex_value_input', 'VAL', 'C4'],
+  },
+  var_change: {
+    DELTA: ['flex_value_input', 'VAL', '1'],
+  },
+};
+
 let stackContextMenuRegistered = false;
 
 function countNonShadowDescendants(block) {
@@ -40,6 +75,74 @@ function getLastBlockInStack(block) {
     cur = cur.getNextBlock();
   }
   return cur;
+}
+
+function attachShadow(ws, parentBlock, inputName, shadowType, fieldName, value) {
+  const input = parentBlock.getInput(inputName);
+  if (!input?.connection) return;
+
+  const formattedValue = shadowType === 'flex_value_input' ? String(value) : value;
+
+  input.connection.setShadowState({
+    type: shadowType,
+    fields: { [fieldName]: formattedValue },
+  });
+
+  const existingTarget = input.connection.targetBlock();
+  if (existingTarget) {
+    if (existingTarget.isShadow() && existingTarget.type === shadowType) {
+      if (String(existingTarget.getFieldValue(fieldName)) !== String(formattedValue)) {
+        existingTarget.setFieldValue(formattedValue, fieldName);
+      }
+      if (ws.rendered && !existingTarget.rendered) {
+        existingTarget.initSvg();
+        existingTarget.render();
+      }
+    }
+    return;
+  }
+
+  const shadow = ws.newBlock(shadowType);
+  shadow.setShadow(true);
+  shadow.setFieldValue(formattedValue, fieldName);
+  shadow.initSvg();
+  shadow.render();
+  input.connection.connect(shadow.outputConnection);
+}
+
+function normalizeWorkspaceShadows(ws) {
+  if (!ws) return;
+
+  for (const block of [...ws.getAllBlocks(false)]) {
+    if (!block || block.isShadow()) continue;
+    const defaults = DEFAULT_VALUE_SHADOWS[block.type];
+    if (!defaults) continue;
+
+    let attachedAny = false;
+    for (const input of block.inputList) {
+      if (!input.connection || input.connection.type !== INPUT_VALUE_TYPE) continue;
+
+      const spec = defaults[input.name];
+      if (!spec) continue;
+
+      const [shadowType, fieldName, defaultValue] = spec;
+      if (!input.connection.targetBlock()) {
+        attachShadow(ws, block, input.name, shadowType, fieldName, defaultValue);
+        attachedAny = true;
+      } else if (!input.connection.getShadowState?.()) {
+        const formattedValue =
+          shadowType === 'flex_value_input' ? String(defaultValue) : defaultValue;
+        input.connection.setShadowState({
+          type: shadowType,
+          fields: { [fieldName]: formattedValue },
+        });
+      }
+    }
+
+    if (attachedAny && block.rendered) {
+      block.render();
+    }
+  }
 }
 
 function enforcePickRandomConstraints(rootBlock) {
@@ -1006,7 +1109,7 @@ export class WorkspaceManager {
     return this.workspaces.indexOf(workspace);
   }
 
-insertBlockAtTarget(trackIndex, block, clientX, clientY, dropTarget = null, grabOffset = null) {
+  insertBlockAtTarget(trackIndex, block, clientX, clientY, dropTarget = null, grabOffset = null) {
     const ws = this.workspaces[trackIndex];
     const hostEl = document.getElementById(`workspace-${trackIndex}`);
     if (!ws || !block) return;
@@ -1200,7 +1303,7 @@ insertBlockAtTarget(trackIndex, block, clientX, clientY, dropTarget = null, grab
     );
   }
 
-loadWorkspaces(serializedList = []) {
+  loadWorkspaces(serializedList = []) {
     for (let i = 0; i < this.workspaces.length; i++) {
       const ws = this.workspaces[i];
       if (!ws) continue;
@@ -1217,6 +1320,8 @@ loadWorkspaces(serializedList = []) {
         if (state && typeof state === 'object') {
           Blockly.serialization.workspaces.load(state, ws);
         }
+
+        normalizeWorkspaceShadows(ws);
 
         const loops = ws.getBlocksByType('forever_loop', false);
         let loop = loops.find((b) => b.getInputTargetBlock('DO')) || loops[0];
