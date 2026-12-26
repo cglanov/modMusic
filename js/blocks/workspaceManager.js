@@ -268,7 +268,7 @@ function registerStackContextMenuItems() {
       }
       const duplicatable =
         typeof block.isDuplicatable === 'function' ? block.isDuplicatable() : true;
-      if (block.type === 'forever_loop' || !duplicatable) {
+      if (block.type === 'when_run' || !block.isDeletable() || !duplicatable) {
         return 'disabled';
       }
       return 'enabled';
@@ -276,7 +276,9 @@ function registerStackContextMenuItems() {
     callback(scope) {
       const block = scope.block;
       const ws = block?.workspace;
-      if (!block || !ws || block.isShadow() || block.type === 'forever_loop') return;
+      if (!block || !ws || block.isShadow() || block.type === 'when_run' || !block.isDeletable()) {
+        return;
+      }
       if (typeof block.isDeadOrDying === 'function' && block.isDeadOrDying()) return;
 
       const state = Blockly.serialization.blocks.save(block, {
@@ -333,14 +335,14 @@ function registerStackContextMenuItems() {
       if (!block || block.isInFlyout || block.workspace?.options?.readOnly || block.isShadow()) {
         return 'hidden';
       }
-      if (block.type === 'forever_loop' || !block.isDeletable()) {
+      if (block.type === 'when_run' || !block.isDeletable()) {
         return 'disabled';
       }
       return 'enabled';
     },
     callback(scope) {
       const block = scope.block;
-      if (!block || block.isShadow() || block.type === 'forever_loop' || !block.isDeletable()) {
+      if (!block || block.isShadow() || block.type === 'when_run' || !block.isDeletable()) {
         return;
       }
       if (typeof block.isDeadOrDying === 'function' && block.isDeadOrDying()) return;
@@ -623,7 +625,7 @@ function evaluateRangeValue(block, rangeVars, mode = 'number') {
 export class WorkspaceManager {
   constructor(onSequenceChange) {
     this.workspaces = [];
-    this.loopBlocks = [];
+    this.rootBlocks = [];
     this.onSequenceChange = onSequenceChange;
     this.activeDrag = null;
     this.lastPointer = { x: 0, y: 0 };
@@ -673,10 +675,10 @@ export class WorkspaceManager {
       renderer: 'zelos',
     });
 
-    const loop = ws.newBlock('forever_loop');
-    loop.initSvg();
-    loop.render();
-    loop.moveBy(16, 16);
+    const rootBlock = ws.newBlock('when_run');
+    rootBlock.initSvg();
+    rootBlock.render();
+    rootBlock.moveBy(16, 16);
 
     ws.addChangeListener((event) => {
       if (event.type === Blockly.Events.BLOCK_DRAG) {
@@ -694,7 +696,7 @@ export class WorkspaceManager {
     });
 
     this.workspaces[trackIndex] = ws;
-    this.loopBlocks[trackIndex] = loop;
+    this.rootBlocks[trackIndex] = rootBlock;
     return ws;
   }
 
@@ -924,7 +926,7 @@ export class WorkspaceManager {
       this.clearPendingDrop();
       const block = draggedBlockId ? ws.getBlockById(draggedBlockId) : null;
       const canTransfer = Boolean(
-        block && !block.isShadow() && block.type !== 'forever_loop' && block.isDeletable()
+        block && !block.isShadow() && block.type !== 'when_run' && block.isDeletable()
       );
 
       let serializedState = null;
@@ -1032,9 +1034,9 @@ export class WorkspaceManager {
 
   findDropTarget(trackIndex, blockType, clientX, clientY) {
     const ws = this.workspaces[trackIndex];
-    const loop = this.loopBlocks[trackIndex];
+    const rootBlock = this.rootBlocks[trackIndex];
     const hostEl = document.getElementById(`workspace-${trackIndex}`);
-    if (!ws || !loop || !hostEl) return null;
+    if (!ws || !rootBlock || !hostEl) return null;
 
     const hostRect = hostEl.getBoundingClientRect();
     const outputChecks = VALUE_OUTPUT_CHECKS[blockType];
@@ -1099,7 +1101,7 @@ export class WorkspaceManager {
       };
     }
 
-    // Command blocks snap to any seam inside forever_loop, repeat_times, or standalone stacks
+    // Command blocks snap to any seam under when_run, inside forever_loop or repeat_times, or standalone stacks
     const candidates = [];
 
     for (const block of ws.getAllBlocks(false)) {
@@ -1165,8 +1167,8 @@ export class WorkspaceManager {
       }
     }
 
-    if (!best && !loop.getInputTargetBlock('DO')) {
-      const conn = loop.getInput('DO')?.connection;
+    if (!best && !rootBlock.getNextBlock()) {
+      const conn = rootBlock.nextConnection;
       if (conn) {
         const pos = getConnectionScreenPos(ws, conn);
         if (pos.y >= hostRect.top - 8 && pos.y <= hostRect.bottom + 8) {
@@ -1280,8 +1282,8 @@ export class WorkspaceManager {
 
   addBlockFromToolbox(trackIndex, blockType, clientX, clientY, dropTarget = null, options = {}) {
     const ws = this.workspaces[trackIndex];
-    const loop = this.loopBlocks[trackIndex];
-    if (!ws || !loop) return;
+    const rootBlock = this.rootBlocks[trackIndex];
+    if (!ws || !rootBlock) return;
 
     Blockly.Events.setGroup(true);
     try {
@@ -1303,7 +1305,7 @@ export class WorkspaceManager {
     if (
       !sourceBlock ||
       sourceBlock.isShadow() ||
-      sourceBlock.type === 'forever_loop' ||
+      sourceBlock.type === 'when_run' ||
       !sourceBlock.isDeletable() ||
       (typeof sourceBlock.isDeadOrDying === 'function' && sourceBlock.isDeadOrDying())
     ) {
@@ -1414,17 +1416,19 @@ export class WorkspaceManager {
           Blockly.serialization.workspaces.load(state, ws);
         }
 
-        const loops = ws.getBlocksByType('forever_loop', false);
-        let loop = loops.find((b) => b.getInputTargetBlock('DO')) || loops[0];
-        if (!loop) {
-          loop = ws.newBlock('forever_loop');
+        const roots = ws.getBlocksByType('when_run', false);
+        let rootBlock = roots.find((b) => b.getNextBlock()) || roots[0];
+        if (!rootBlock) {
+          rootBlock = ws.newBlock('when_run');
           if (ws.rendered) {
-            loop.initSvg();
-            loop.render();
+            rootBlock.initSvg();
+            rootBlock.render();
           }
-          loop.moveBy(16, 16);
+          rootBlock.moveBy(16, 16);
         }
-        this.loopBlocks[i] = loop;
+        rootBlock.setDeletable(false);
+        rootBlock.setMovable(false);
+        this.rootBlocks[i] = rootBlock;
 
         // 1. Restore missing shadow blocks & shadow states across all blocks (including nested ones)
         normalizeWorkspaceShadows(ws);
@@ -1444,8 +1448,8 @@ export class WorkspaceManager {
   }
 
   compileTrack(trackIndex, runtimeVars = null) {
-    const loop = this.loopBlocks[trackIndex];
-    const firstBlock = loop?.getInputTargetBlock('DO');
+    const rootBlock = this.rootBlocks[trackIndex];
+    const firstBlock = rootBlock?.getNextBlock?.();
     const vars = runtimeVars instanceof Map ? runtimeVars : new Map();
     const ctx = { events: [], currentBeat: 0, dynamics: 0.75 };
 
