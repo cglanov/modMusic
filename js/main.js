@@ -23,6 +23,12 @@ const setStatus = (text) => {
   audioStatus.textContent = text;
 };
 
+const resetTransportUI = () => {
+  runBtn.disabled = false;
+  stopBtn.disabled = true;
+  setStatus('Ready');
+};
+
 let workspaceManager;
 
 registerMusicBlocks((pitch, workspace) => {
@@ -96,18 +102,25 @@ document.querySelectorAll('.volume-slider').forEach((slider) => {
 runBtn.addEventListener('click', async () => {
   runBtn.disabled = true;
   stopBtn.disabled = false;
-  await scheduler.start(
-    (trackIdx, trackVars) => workspaceManager.compileTrack(trackIdx, trackVars),
-    (trackIdx, blockId) => workspaceManager.highlightBlock(trackIdx, blockId),
-    setStatus
-  );
+  try {
+    await scheduler.start(
+      (trackIdx, trackVars) => workspaceManager.compileTrack(trackIdx, trackVars),
+      (trackIdx, blockId) => workspaceManager.highlightBlock(trackIdx, blockId),
+      setStatus,
+      resetTransportUI
+    );
+    if (projectState.isPlaying) {
+      setStatus('Playing');
+    }
+  } catch (err) {
+    console.error('Failed to start playback:', err);
+    resetTransportUI();
+  }
 });
 
 stopBtn.addEventListener('click', () => {
   scheduler.stop((trackIdx, blockId) => workspaceManager.highlightBlock(trackIdx, blockId));
-  runBtn.disabled = false;
-  stopBtn.disabled = true;
-  setStatus('Ready');
+  resetTransportUI();
 });
 
 bpmSlider.addEventListener('input', () => {
@@ -195,8 +208,7 @@ function applyProjectSnapshot(snapshot) {
 
   if (projectState.isPlaying) {
     scheduler.stop((trackIdx, blockId) => workspaceManager.highlightBlock(trackIdx, blockId));
-    runBtn.disabled = false;
-    stopBtn.disabled = true;
+    resetTransportUI();
   }
 
   // 1. BPM
