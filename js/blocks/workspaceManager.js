@@ -1449,7 +1449,7 @@ export class WorkspaceManager {
 
   compileTrack(trackIndex, runtimeVars = null) {
     const rootBlock = this.rootBlocks[trackIndex];
-    const firstBlock = rootBlock?.getNextBlock?.();
+    const firstBlock = rootBlock?.getNextBlock();
     const vars = runtimeVars instanceof Map ? runtimeVars : new Map();
     const ctx = { events: [], currentBeat: 0, dynamics: 0.75 };
 
@@ -1480,6 +1480,12 @@ export class WorkspaceManager {
             rangeVars.set(name, { kind: 'note', min: 0, max: 0, isRandom: cur.isRandom || d.isRandom });
           }
           if (d.isRandom) hasRandom = true;
+        } else if (block.type === 'forever_loop') {
+          const innerVars = new Map(rangeVars);
+          const inner = measureRange(block.getInputTargetBlock('DO'), innerVars);
+          min += inner.min;
+          max += inner.max;
+          if (inner.hasRandom) hasRandom = true;
         } else if (block.type === 'repeat_times') {
           const rep = evaluateRangeValue(block.getInputTargetBlock('TIMES'), rangeVars, 'repeat');
           const repMin = rep.kind === 'number' ? Math.min(MAX_REPEAT, snapRepeatValue(rep.min, 1)) : 1;
@@ -1526,6 +1532,15 @@ export class WorkspaceManager {
           const current = vars.has(name) ? vars.get(name) : 0;
           const delta = evaluateValue(block.getInputTargetBlock('DELTA'), vars, 'number');
           vars.set(name, applyMusicOperator('+', current, delta ?? 0));
+        } else if (block.type === 'forever_loop') {
+          const inner = block.getInputTargetBlock('DO');
+          if (inner) {
+            while (ctx.events.length < MAX_EVENTS) {
+              const prevEventCount = ctx.events.length;
+              walkChain(inner);
+              if (ctx.events.length === prevEventCount) break;
+            }
+          }
         } else if (block.type === 'repeat_times') {
           const rep = readRepeatInput(block, vars);
           const inner = block.getInputTargetBlock('DO');
