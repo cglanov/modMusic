@@ -77,48 +77,83 @@ function getLastBlockInStack(block) {
   return cur;
 }
 
+function getBlockDepth(block) {
+  let depth = 0;
+  let cur = block?.getParent?.();
+  while (cur) {
+    depth++;
+    cur = cur.getParent?.();
+  }
+  return depth;
+}
+
+function formatShadowFieldValue(shadowType, value) {
+  return shadowType === 'flex_value_input' ? String(value) : value;
+}
+
 function attachShadow(ws, parentBlock, inputName, shadowType, fieldName, value) {
   const input = parentBlock.getInput(inputName);
-  if (!input?.connection) return;
+  if (!input?.connection) return null;
 
-  const formattedValue = shadowType === 'flex_value_input' ? String(value) : value;
-
-  input.connection.setShadowState({
-    type: shadowType,
-    fields: { [fieldName]: formattedValue },
-  });
-
+  const formattedValue = formatShadowFieldValue(shadowType, value);
   const existingTarget = input.connection.targetBlock();
-  if (existingTarget) {
+
+  if (existingTarget && !existingTarget.isDeadOrDying?.()) {
     if (existingTarget.isShadow() && existingTarget.type === shadowType) {
-      if (String(existingTarget.getFieldValue(fieldName)) !== String(formattedValue)) {
-        existingTarget.setFieldValue(formattedValue, fieldName);
-      }
-      if (ws.rendered && !existingTarget.rendered) {
+      const currentVal = existingTarget.getFieldValue(fieldName);
+      input.connection.setShadowState({
+        type: shadowType,
+        fields: { [fieldName]: currentVal ?? formattedValue },
+      });
+      if (ws.rendered && (!existingTarget.rendered || !existingTarget.getSvgRoot?.())) {
         existingTarget.initSvg();
-        existingTarget.render();
       }
+      return existingTarget;
     }
-    return;
+
+    if (!input.connection.getShadowState?.()) {
+      input.connection.setShadowState({
+        type: shadowType,
+        fields: { [fieldName]: formattedValue },
+      });
+    }
+    return existingTarget;
+  }
+
+  if (input.connection.isConnected()) {
+    input.connection.disconnect();
   }
 
   const shadow = ws.newBlock(shadowType);
   shadow.setShadow(true);
   shadow.setFieldValue(formattedValue, fieldName);
-  shadow.initSvg();
-  shadow.render();
+
+  const resolvedVal = shadow.getFieldValue(fieldName);
+  input.connection.setShadowState({
+    type: shadowType,
+    fields: { [fieldName]: resolvedVal ?? formattedValue },
+  });
+
+  if (ws.rendered) {
+    shadow.initSvg();
+  }
+
   input.connection.connect(shadow.outputConnection);
+
+  if (ws.rendered) {
+    shadow.render(false);
+  }
+  return shadow;
 }
 
 function normalizeWorkspaceShadows(ws) {
   if (!ws) return;
 
   for (const block of [...ws.getAllBlocks(false)]) {
-    if (!block || block.isShadow()) continue;
+    if (!block || block.isShadow() || block.isDeadOrDying?.()) continue;
     const defaults = DEFAULT_VALUE_SHADOWS[block.type];
     if (!defaults) continue;
 
-    let attachedAny = false;
     for (const input of block.inputList) {
       if (!input.connection || input.connection.type !== INPUT_VALUE_TYPE) continue;
 
@@ -126,21 +161,38 @@ function normalizeWorkspaceShadows(ws) {
       if (!spec) continue;
 
       const [shadowType, fieldName, defaultValue] = spec;
-      if (!input.connection.targetBlock()) {
-        attachShadow(ws, block, input.name, shadowType, fieldName, defaultValue);
-        attachedAny = true;
-      } else if (!input.connection.getShadowState?.()) {
-        const formattedValue =
-          shadowType === 'flex_value_input' ? String(defaultValue) : defaultValue;
-        input.connection.setShadowState({
-          type: shadowType,
-          fields: { [fieldName]: formattedValue },
-        });
-      }
-    }
+      const target = input.connection.targetBlock();
 
-    if (attachedAny && block.rendered) {
-      block.render();
+      if (!target || target.isDeadOrDying?.()) {
+        const existingState = input.connection.getShadowState?.();
+        const savedValue =
+          existingState?.type === shadowType && existingState.fields?.[fieldName] !== undefined
+            ? existingState.fields[fieldName]
+            : defaultValue;
+        attachShadow(ws, block, input.name, shadowType, fieldName, savedValue);
+      } else if (target.isShadow()) {
+        const targetVal =
+          target.type === shadowType
+            ? target.getFieldValue(fieldName)
+            : formatShadowFieldValue(shadowType, defaultValue);
+        input.connection.setShadowState({
+          type: target.type || shadowType,
+          fields: { [fieldName]: targetVal ?? formatShadowFieldValue(shadowType, defaultValue) },
+        });
+        if (ws.rendered && (!target.rendered || !target.getSvgRoot?.())) {
+          target.initSvg();
+        }
+      } else {
+        if (!input.connection.getShadowState?.()) {
+          input.connection.setShadowState({
+            type: shadowType,
+            fields: { [fieldName]: formatShadowFieldValue(shadowType, defaultValue) },
+          });
+        }
+        if (ws.rendered && (!target.rendered || !target.getSvgRoot?.())) {
+          target.initSvg();
+        }
+      }
     }
   }
 }
@@ -149,9 +201,43 @@ function enforcePickRandomConstraints(rootBlock) {
   if (!rootBlock?.getDescendants) return;
   for (const descendant of rootBlock.getDescendants(false)) {
     if (typeof descendant.enforceModeConstraints_ === 'function') {
+      descendant.lastMode_ = null;
       descendant.enforceModeConstraints_();
     }
   }
+}
+
+function enforceAllPickRandomConstraints(ws) {
+  if (!ws) return;
+  for (const block of ws.getAllBlocks(false)) {
+    if (!block || block.isDeadOrDying?.()) continue;
+    if (typeof block.enforceModeConstraints_ === 'function') {
+      block.lastMode_ = null;
+      block.enforceModeConstraints_();
+    }
+  }
+}
+
+function rerenderWorkspaceBlocks(ws) {
+  if (!ws || !ws.rendered) return;
+
+  const blocks = ws
+    .getAllBlocks(false)
+    .filter((b) => b && !b.isDeadOrDying?.())
+    .sort((a, b) => getBlockDepth(b) - getBlockDepth(a));
+
+  for (const block of blocks) {
+    if (!block.rendered || !block.getSvgRoot?.()) {
+      block.initSvg();
+    }
+    block.render(false);
+  }
+
+  ws.render();
+  if (typeof Blockly.renderManagement?.finishQueuedRenders === 'function') {
+    Blockly.renderManagement.finishQueuedRenders();
+  }
+  Blockly.svgResize(ws);
 }
 
 function registerStackContextMenuItems() {
@@ -209,6 +295,11 @@ function registerStackContextMenuItems() {
       let duplicated = null;
       try {
         duplicated = Blockly.serialization.blocks.append(state, ws);
+        if (duplicated) {
+          normalizeWorkspaceShadows(ws);
+          enforcePickRandomConstraints(duplicated);
+          duplicated.render();
+        }
       } finally {
         Blockly.Events.setGroup(false);
       }
@@ -1243,7 +1334,9 @@ export class WorkspaceManager {
           dropTarget,
           dragInfo.grabOffset
         );
+        normalizeWorkspaceShadows(targetWs);
         enforcePickRandomConstraints(inserted);
+        inserted.render();
       }
     } finally {
       Blockly.Events.setGroup(false);
@@ -1321,23 +1414,31 @@ export class WorkspaceManager {
           Blockly.serialization.workspaces.load(state, ws);
         }
 
-        normalizeWorkspaceShadows(ws);
-
         const loops = ws.getBlocksByType('forever_loop', false);
         let loop = loops.find((b) => b.getInputTargetBlock('DO')) || loops[0];
         if (!loop) {
           loop = ws.newBlock('forever_loop');
-          loop.initSvg();
-          loop.render();
+          if (ws.rendered) {
+            loop.initSvg();
+            loop.render();
+          }
           loop.moveBy(16, 16);
         }
         this.loopBlocks[i] = loop;
 
-        ws.getTopBlocks(false).forEach((top) => enforcePickRandomConstraints(top));
+        // 1. Restore missing shadow blocks & shadow states across all blocks (including nested ones)
+        normalizeWorkspaceShadows(ws);
+
+        // 2. Deeply re-apply pick_random mode constraints across all blocks in the workspace
+        enforceAllPickRandomConstraints(ws);
+
+        // 3. Force a bottom-up SVG init & full Zelos re-render so C-loops and pill slots size properly
+        rerenderWorkspaceBlocks(ws);
       } finally {
         Blockly.Events.enable();
       }
 
+      Blockly.svgResize(ws);
       this.onSequenceChange(i, this.compileTrack(i));
     }
   }
