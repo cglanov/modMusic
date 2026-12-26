@@ -1451,12 +1451,12 @@ export class WorkspaceManager {
     const rootBlock = this.rootBlocks[trackIndex];
     const firstBlock = rootBlock?.getNextBlock();
     const vars = runtimeVars instanceof Map ? runtimeVars : new Map();
-    const ctx = { events: [], currentBeat: 0, dynamics: 0.75 };
 
     const measureRange = (startBlock, rangeVars) => {
       let min = 0;
       let max = 0;
       let hasRandom = false;
+      let enteredForever = false;
       let block = startBlock;
 
       while (block) {
@@ -1486,12 +1486,21 @@ export class WorkspaceManager {
           min += inner.min;
           max += inner.max;
           if (inner.hasRandom) hasRandom = true;
+          enteredForever = true;
+          break;
         } else if (block.type === 'repeat_times') {
           const rep = evaluateRangeValue(block.getInputTargetBlock('TIMES'), rangeVars, 'repeat');
           const repMin = rep.kind === 'number' ? Math.min(MAX_REPEAT, snapRepeatValue(rep.min, 1)) : 1;
           const repMax = rep.kind === 'number' ? Math.min(MAX_REPEAT, snapRepeatValue(rep.max, 1)) : 1;
           const innerVars = new Map(rangeVars);
           const inner = measureRange(block.getInputTargetBlock('DO'), innerVars);
+          if (inner.enteredForever) {
+            min += inner.min;
+            max += inner.max;
+            if (inner.hasRandom) hasRandom = true;
+            enteredForever = true;
+            break;
+          }
           min += inner.min * repMin;
           max += inner.max * repMax;
           if (rep.isRandom || repMin !== repMax || inner.hasRandom) hasRandom = true;
@@ -1517,90 +1526,129 @@ export class WorkspaceManager {
         min: Number(min.toFixed(2)),
         max: Number(max.toFixed(2)),
         hasRandom,
+        enteredForever,
       };
     };
 
-    const walkChain = (startBlock) => {
-      let block = startBlock;
-      while (block && ctx.events.length < MAX_EVENTS) {
-        if (block.type === 'var_set') {
-          const name = block.getFieldValue('VAR');
-          const val = evaluateValue(block.getInputTargetBlock('VALUE'), vars, 'number');
-          vars.set(name, val ?? 0);
-        } else if (block.type === 'var_change') {
-          const name = block.getFieldValue('VAR');
-          const current = vars.has(name) ? vars.get(name) : 0;
-          const delta = evaluateValue(block.getInputTargetBlock('DELTA'), vars, 'number');
-          vars.set(name, applyMusicOperator('+', current, delta ?? 0));
-        } else if (block.type === 'forever_loop') {
-          const inner = block.getInputTargetBlock('DO');
-          if (inner) {
-            while (ctx.events.length < MAX_EVENTS) {
-              const prevEventCount = ctx.events.length;
+    const compileFromBlock = (startBlock, initialDynamics = 0.75, defaultForeverId = null) => {
+      const ctx = {
+        events: [],
+        currentBeat: 0,
+        dynamics: initialDynamics,
+        foreverBlockId: null,
+      };
+
+      const walkChain = (chainStart) => {
+        let block = chainStart;
+        while (block && ctx.events.length < MAX_EVENTS && !ctx.foreverBlockId) {
+          if (block.type === 'var_set') {
+            const name = block.getFieldValue('VAR');
+            const val = evaluateValue(block.getInputTargetBlock('VALUE'), vars, 'number');
+            vars.set(name, val ?? 0);
+          } else if (block.type === 'var_change') {
+            const name = block.getFieldValue('VAR');
+            const current = vars.has(name) ? vars.get(name) : 0;
+            const delta = evaluateValue(block.getInputTargetBlock('DELTA'), vars, 'number');
+            vars.set(name, applyMusicOperator('+', current, delta ?? 0));
+          } else if (block.type === 'forever_loop') {
+            const inner = block.getInputTargetBlock('DO');
+            if (inner) {
               walkChain(inner);
-              if (ctx.events.length === prevEventCount) break;
             }
+            if (!ctx.foreverBlockId) {
+              ctx.foreverBlockId = block.id;
+            }
+            break;
+          } else if (block.type === 'repeat_times') {
+            const rep = readRepeatInput(block, vars);
+            const inner = block.getInputTargetBlock('DO');
+            for (let r = 0; r < rep && ctx.events.length < MAX_EVENTS && !ctx.foreverBlockId; r++) {
+              walkChain(inner);
+            }
+          } else if (block.type === 'set_dynamics') {
+            ctx.dynamics = parseFloat(block.getFieldValue('DYNAMICS') || '0.75');
+          } else if (block.type === 'hold_note') {
+            const beats = readBeatInput(block, vars, 1);
+            const note = readNoteInput(block, 'PITCH', vars);
+            ctx.events.push({
+              blockId: block.id,
+              type: 'hold_note',
+              pitch: note.pitch,
+              durationBeats: beats,
+              startBeat: ctx.currentBeat,
+              velocity: ctx.dynamics,
+            });
+            ctx.currentBeat += beats;
+          } else if (block.type === 'hold_chord') {
+            const beats = readBeatInput(block, vars, 4);
+            const note = readNoteInput(block, 'ROOT', vars);
+            const quality = block.getFieldValue('QUALITY') || 'major';
+            ctx.events.push({
+              blockId: block.id,
+              type: 'hold_chord',
+              root: note.pitch,
+              quality,
+              notes: expandChord(note.pitch, quality),
+              durationBeats: beats,
+              startBeat: ctx.currentBeat,
+              velocity: ctx.dynamics,
+            });
+            ctx.currentBeat += beats;
+          } else if (block.type === 'hold_rest') {
+            const beats = readBeatInput(block, vars, 1);
+            ctx.events.push({
+              blockId: block.id,
+              type: 'hold_rest',
+              durationBeats: beats,
+              startBeat: ctx.currentBeat,
+              velocity: 0,
+            });
+            ctx.currentBeat += beats;
           }
-        } else if (block.type === 'repeat_times') {
-          const rep = readRepeatInput(block, vars);
-          const inner = block.getInputTargetBlock('DO');
-          for (let r = 0; r < rep && ctx.events.length < MAX_EVENTS; r++) {
-            walkChain(inner);
-          }
-        } else if (block.type === 'set_dynamics') {
-          ctx.dynamics = parseFloat(block.getFieldValue('DYNAMICS') || '0.75');
-        } else if (block.type === 'hold_note') {
-          const beats = readBeatInput(block, vars, 1);
-          const note = readNoteInput(block, 'PITCH', vars);
-          ctx.events.push({
-            blockId: block.id,
-            type: 'hold_note',
-            pitch: note.pitch,
-            durationBeats: beats,
-            startBeat: ctx.currentBeat,
-            velocity: ctx.dynamics,
-          });
-          ctx.currentBeat += beats;
-        } else if (block.type === 'hold_chord') {
-          const beats = readBeatInput(block, vars, 4);
-          const note = readNoteInput(block, 'ROOT', vars);
-          const quality = block.getFieldValue('QUALITY') || 'major';
-          ctx.events.push({
-            blockId: block.id,
-            type: 'hold_chord',
-            root: note.pitch,
-            quality,
-            notes: expandChord(note.pitch, quality),
-            durationBeats: beats,
-            startBeat: ctx.currentBeat,
-            velocity: ctx.dynamics,
-          });
-          ctx.currentBeat += beats;
-        } else if (block.type === 'hold_rest') {
-          const beats = readBeatInput(block, vars, 1);
-          ctx.events.push({
-            blockId: block.id,
-            type: 'hold_rest',
-            durationBeats: beats,
-            startBeat: ctx.currentBeat,
-            velocity: 0,
-          });
-          ctx.currentBeat += beats;
+          block = block.getNextBlock();
         }
-        block = block.getNextBlock();
-      }
+      };
+
+      walkChain(startBlock);
+
+      const nextForeverId = ctx.foreverBlockId || defaultForeverId;
+      const endDynamics = ctx.dynamics;
+
+      return {
+        events: ctx.events,
+        totalBeats: Number(ctx.currentBeat.toFixed(2)),
+        hasForeverLoop: Boolean(nextForeverId),
+        compileNextLoop: nextForeverId
+          ? () => {
+              const liveWs = this.workspaces[trackIndex];
+              const loopBlock = liveWs?.getBlockById(nextForeverId);
+              if (
+                !loopBlock ||
+                loopBlock.isDeadOrDying?.() ||
+                loopBlock.getRootBlock?.() !== this.rootBlocks[trackIndex]
+              ) {
+                return null;
+              }
+              const innerStart = loopBlock.getInputTargetBlock('DO');
+              if (!innerStart) return null;
+              return compileFromBlock(innerStart, endDynamics, loopBlock.id);
+            }
+          : null,
+      };
     };
 
     const previewVars = new Map(vars);
     const range = measureRange(firstBlock, previewVars);
-    walkChain(firstBlock);
+    const initial = compileFromBlock(firstBlock, 0.75, null);
 
     return {
-      events: ctx.events,
-      totalBeats: Number(ctx.currentBeat.toFixed(2)),
+      events: initial.events,
+      totalBeats: initial.totalBeats,
       minBeats: range.min,
       maxBeats: range.max,
       hasRandomDuration: range.hasRandom,
+      hasForeverLoop: initial.hasForeverLoop,
+      compileNextLoop: initial.compileNextLoop,
     };
   }
 
