@@ -9,7 +9,7 @@ class PolymetricScheduler {
     this.trackVars = [];
   }
 
-  async start(compileTrackFn, onHighlight, onStatus) {
+  async start(compileTrackFn, onHighlight, onStatus, onComplete = null) {
     this.stop(onHighlight);
     const sessionId = ++this.sessionId;
 
@@ -26,7 +26,39 @@ class PolymetricScheduler {
     const ppq = Tone.Transport.PPQ;
     this.trackVars = projectState.tracks.map(() => new Map());
 
-    const scheduleIteration = (trackIndex, startTick) => {
+    const activeTrackIndices = new Set();
+
+    const markTrackFinished = (trackIndex) => {
+      activeTrackIndices.delete(trackIndex);
+      if (
+        activeTrackIndices.size === 0 &&
+        projectState.isPlaying &&
+        sessionId === this.sessionId &&
+        typeof onComplete === 'function'
+      ) {
+        this.stop(onHighlight);
+        onComplete();
+      }
+    };
+
+    const scheduleTrackEnd = (trackIndex, endTick) => {
+      const endId = Tone.Transport.scheduleOnce((time) => {
+        this.scheduledIds.delete(endId);
+        if (sessionId !== this.sessionId) return;
+
+        Tone.Draw.schedule(() => {
+          if (sessionId === this.sessionId) {
+            onHighlight(trackIndex, null);
+          }
+        }, time);
+
+        markTrackFinished(trackIndex);
+      }, `${endTick}i`);
+
+      this.scheduledIds.add(endId);
+    };
+
+    const scheduleSequence = (trackIndex, startTick, getSequenceFn) => {
       if (
         !projectState.isPlaying ||
         sessionId !== this.sessionId ||
@@ -35,10 +67,17 @@ class PolymetricScheduler {
         return;
       }
 
-      const seq = compileTrackFn(trackIndex, this.trackVars[trackIndex]);
-      if (!seq || !seq.events.length || seq.totalBeats <= 0) return;
+      const seq = getSequenceFn();
+      if (!seq || !seq.events.length || seq.totalBeats <= 0) {
+        if (startTick > 0) {
+          scheduleTrackEnd(trackIndex, startTick);
+        } else {
+          markTrackFinished(trackIndex);
+        }
+        return;
+      }
 
-      const loopTicks = Math.max(1, Math.round(seq.totalBeats * ppq));
+      const seqTicks = Math.max(1, Math.round(seq.totalBeats * ppq));
 
       seq.events.forEach((ev) => {
         const eventTick = startTick + Math.round(ev.startBeat * ppq);
@@ -80,26 +119,41 @@ class PolymetricScheduler {
         this.scheduledIds.add(eventId);
       });
 
-      const nextStartTick = startTick + loopTicks;
-      const lookaheadLead = Math.min(Math.round(loopTicks * 0.5), Math.round(ppq * 0.25));
-      const planNextTick = Math.max(startTick + 1, nextStartTick - lookaheadLead);
+      const nextStartTick = startTick + seqTicks;
 
-      const planId = Tone.Transport.scheduleOnce(() => {
-        this.scheduledIds.delete(planId);
-        scheduleIteration(trackIndex, nextStartTick);
-      }, `${planNextTick}i`);
+      if (seq.hasForeverLoop && typeof seq.compileNextLoop === 'function') {
+        const lookaheadLead = Math.min(Math.round(seqTicks * 0.5), Math.round(ppq * 0.25));
+        const planNextTick = Math.max(startTick + 1, nextStartTick - lookaheadLead);
 
-      this.scheduledIds.add(planId);
+        const planId = Tone.Transport.scheduleOnce(() => {
+          this.scheduledIds.delete(planId);
+          scheduleSequence(trackIndex, nextStartTick, () => seq.compileNextLoop());
+        }, `${planNextTick}i`);
+
+        this.scheduledIds.add(planId);
+      } else {
+        scheduleTrackEnd(trackIndex, nextStartTick);
+      }
     };
 
     projectState.isPlaying = true;
+    const visibleTrackIndices = [];
     projectState.tracks.forEach((_, trackIndex) => {
       if (trackIndex < projectState.visibleTrackCount) {
-        scheduleIteration(trackIndex, 0);
+        visibleTrackIndices.push(trackIndex);
+        activeTrackIndices.add(trackIndex);
       }
     });
 
-    Tone.Transport.start('+0.05');
+    visibleTrackIndices.forEach((trackIndex) => {
+      scheduleSequence(trackIndex, 0, () =>
+        compileTrackFn(trackIndex, this.trackVars[trackIndex])
+      );
+    });
+
+    if (projectState.isPlaying && sessionId === this.sessionId) {
+      Tone.Transport.start('+0.05');
+    }
   }
 
   stop(onHighlight) {
