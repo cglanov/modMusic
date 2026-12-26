@@ -147,19 +147,25 @@ function attachShadow(ws, parentBlock, inputName, shadowType, fieldName, value) 
   const input = parentBlock.getInput(inputName);
   if (!input?.connection) return;
 
+  const formattedValue = shadowType === 'flex_value_input' ? String(value) : value;
+
   const shadow = ws.newBlock(shadowType);
   shadow.setShadow(true);
-  shadow.setFieldValue(
-    shadowType === 'flex_value_input' ? String(value) : value,
-    fieldName
-  );
+  shadow.setFieldValue(formattedValue, fieldName);
   shadow.initSvg();
   shadow.render();
-  input.connection.connect(shadow.outputConnection);
+
   input.connection.setShadowState({
     type: shadowType,
     fields: { [fieldName]: shadow.getFieldValue(fieldName) },
   });
+
+  const existingTarget = input.connection.targetBlock();
+  if (existingTarget && existingTarget.isShadow() && existingTarget !== shadow) {
+    existingTarget.dispose(false);
+  }
+
+  input.connection.connect(shadow.outputConnection);
 }
 
 export function createBlockWithShadows(workspace, blockType, options = {}) {
@@ -271,8 +277,20 @@ export function registerMusicBlocks(onPreviewNote) {
 
   Blockly.Blocks['hold_note'] = {
     init() {
-      this.appendValueInput('PITCH').setCheck('Note').appendField('Hold note');
-      this.appendValueInput('BEATS').setCheck(['Beat', 'Number']).appendField('for');
+      this.appendValueInput('PITCH')
+        .setCheck('Note')
+        .appendField('Hold note')
+        .connection.setShadowState({
+          type: 'note_input',
+          fields: { PITCH: 'C4' },
+        });
+      this.appendValueInput('BEATS')
+        .setCheck(['Beat', 'Number'])
+        .appendField('for')
+        .connection.setShadowState({
+          type: 'beat_input',
+          fields: { NUM: 1 },
+        });
       this.appendDummyInput().appendField('beats');
       this.setInputsInline(true);
       this.setPreviousStatement(true, null);
@@ -284,9 +302,21 @@ export function registerMusicBlocks(onPreviewNote) {
 
   Blockly.Blocks['hold_chord'] = {
     init() {
-      this.appendValueInput('ROOT').setCheck('Note').appendField('Hold chord');
+      this.appendValueInput('ROOT')
+        .setCheck('Note')
+        .appendField('Hold chord')
+        .connection.setShadowState({
+          type: 'note_input',
+          fields: { PITCH: 'C4' },
+        });
       this.appendDummyInput().appendField(new Blockly.FieldDropdown(CHORD_QUALITIES), 'QUALITY');
-      this.appendValueInput('BEATS').setCheck(['Beat', 'Number']).appendField('for');
+      this.appendValueInput('BEATS')
+        .setCheck(['Beat', 'Number'])
+        .appendField('for')
+        .connection.setShadowState({
+          type: 'beat_input',
+          fields: { NUM: 4 },
+        });
       this.appendDummyInput().appendField('beats');
       this.setInputsInline(true);
       this.setPreviousStatement(true, null);
@@ -300,7 +330,13 @@ export function registerMusicBlocks(onPreviewNote) {
 
   Blockly.Blocks['hold_rest'] = {
     init() {
-      this.appendValueInput('BEATS').setCheck(['Beat', 'Number']).appendField('Hold rest for');
+      this.appendValueInput('BEATS')
+        .setCheck(['Beat', 'Number'])
+        .appendField('Hold rest for')
+        .connection.setShadowState({
+          type: 'beat_input',
+          fields: { NUM: 1 },
+        });
       this.appendDummyInput().appendField('beats');
       this.setInputsInline(true);
       this.setPreviousStatement(true, null);
@@ -312,7 +348,13 @@ export function registerMusicBlocks(onPreviewNote) {
 
   Blockly.Blocks['repeat_times'] = {
     init() {
-      this.appendValueInput('TIMES').setCheck(['Repeat', 'Number']).appendField('repeat');
+      this.appendValueInput('TIMES')
+        .setCheck(['Repeat', 'Number'])
+        .appendField('repeat')
+        .connection.setShadowState({
+          type: 'repeat_input',
+          fields: { NUM: 2 },
+        });
       this.appendDummyInput().appendField('times');
       this.appendStatementInput('DO').setCheck(null);
       this.setInputsInline(true);
@@ -338,8 +380,19 @@ export function registerMusicBlocks(onPreviewNote) {
   // Operators & Random Reporter Blocks
   Blockly.Blocks['operator_add'] = {
     init() {
-      this.appendValueInput('A').setCheck(['Number', 'Note', 'Beat', 'Repeat']);
-      this.appendValueInput('B').setCheck(['Number', 'Note', 'Beat', 'Repeat']).appendField('+');
+      this.appendValueInput('A')
+        .setCheck(['Number', 'Note', 'Beat', 'Repeat'])
+        .connection.setShadowState({
+          type: 'flex_value_input',
+          fields: { VAL: 'C4' },
+        });
+      this.appendValueInput('B')
+        .setCheck(['Number', 'Note', 'Beat', 'Repeat'])
+        .appendField('+')
+        .connection.setShadowState({
+          type: 'flex_value_input',
+          fields: { VAL: '1' },
+        });
       this.setInputsInline(true);
       this.setOutput(true, ['Number', 'Note', 'Beat', 'Repeat']);
       this.setColour(120);
@@ -349,8 +402,19 @@ export function registerMusicBlocks(onPreviewNote) {
 
   Blockly.Blocks['operator_subtract'] = {
     init() {
-      this.appendValueInput('A').setCheck(['Number', 'Note', 'Beat', 'Repeat']);
-      this.appendValueInput('B').setCheck(['Number', 'Note', 'Beat', 'Repeat']).appendField('−');
+      this.appendValueInput('A')
+        .setCheck(['Number', 'Note', 'Beat', 'Repeat'])
+        .connection.setShadowState({
+          type: 'flex_value_input',
+          fields: { VAL: 'C4' },
+        });
+      this.appendValueInput('B')
+        .setCheck(['Number', 'Note', 'Beat', 'Repeat'])
+        .appendField('−')
+        .connection.setShadowState({
+          type: 'flex_value_input',
+          fields: { VAL: '1' },
+        });
       this.setInputsInline(true);
       this.setOutput(true, ['Number', 'Note', 'Beat', 'Repeat']);
       this.setColour(120);
@@ -365,10 +429,18 @@ export function registerMusicBlocks(onPreviewNote) {
       this.lastMaxShadowId_ = null;
       this.appendValueInput('MIN')
         .setCheck(['Number', 'Beat', 'Repeat'])
-        .appendField('pick random');
+        .appendField('pick random')
+        .connection.setShadowState({
+          type: 'random_bound_input',
+          fields: { NUM: 1 },
+        });
       this.appendValueInput('MAX')
         .setCheck(['Number', 'Beat', 'Repeat'])
-        .appendField('to');
+        .appendField('to')
+        .connection.setShadowState({
+          type: 'random_bound_input',
+          fields: { NUM: 4 },
+        });
       this.setInputsInline(true);
       this.setOutput(true, ['Number', 'Beat', 'Repeat']);
       this.setColour(120);
@@ -579,7 +651,11 @@ export function registerMusicBlocks(onPreviewNote) {
         .setCheck(['Number', 'Note', 'Beat', 'Repeat'])
         .appendField('set')
         .appendField(new Blockly.FieldDropdown(() => getVariableDropdownOptions()), 'VAR')
-        .appendField('to');
+        .appendField('to')
+        .connection.setShadowState({
+          type: 'flex_value_input',
+          fields: { VAL: 'C4' },
+        });
       this.setInputsInline(true);
       this.setPreviousStatement(true, null);
       this.setNextStatement(true, null);
@@ -594,7 +670,11 @@ export function registerMusicBlocks(onPreviewNote) {
         .setCheck(['Number', 'Note', 'Beat', 'Repeat'])
         .appendField('change')
         .appendField(new Blockly.FieldDropdown(() => getVariableDropdownOptions()), 'VAR')
-        .appendField('by');
+        .appendField('by')
+        .connection.setShadowState({
+          type: 'flex_value_input',
+          fields: { VAL: '1' },
+        });
       this.setInputsInline(true);
       this.setPreviousStatement(true, null);
       this.setNextStatement(true, null);
