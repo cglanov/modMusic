@@ -1,364 +1,1495 @@
-import { INSTRUMENTS } from './config/musicConstants.js';
-import { projectState, setVariables } from './state/projectState.js';
 import {
-  deleteSavedProject,
-  generateRandomTitle,
-  getSavedProject,
-  listSavedProjects,
-  saveProject,
-} from './state/projectStorage.js';
-import { instrumentBank } from './audio/instrumentBank.js';
-import { scheduler } from './audio/scheduler.js';
-import { registerMusicBlocks } from './blocks/blockDefinitions.js';
-import { WorkspaceManager } from './blocks/workspaceManager.js';
-import { initToolboxBridge } from './blocks/toolboxBridge.js';
+  applyMusicOperator,
+  expandChord,
+  midiToNote,
+  parseNoteOrNumber,
+  pickRandomBeat,
+  pickRandomInt,
+  pickRandomNumber,
+  snapBeatValue,
+  snapRepeatValue,
+} from '../config/musicConstants.js';
+import { createBlockWithShadows, getPickRandomMode } from './blockDefinitions.js';
 
-const runBtn = document.getElementById('run-btn');
-const stopBtn = document.getElementById('stop-btn');
-const bpmSlider = document.getElementById('bpm-slider');
-const bpmValue = document.getElementById('bpm-value');
-const audioStatus = document.getElementById('audio-status');
+const WORKSPACE_SCALE = 0.72;
+const MIN_ZOOM_SCALE = 0.4;
+const MAX_ZOOM_SCALE = 1.4;
+const ZOOM_SCALE_SPEED = 1.15;
+const MAX_REPEAT = 64;
+const MAX_EVENTS = 2048;
+const INPUT_VALUE_TYPE = Blockly.ConnectionType?.INPUT_VALUE ?? Blockly.INPUT_VALUE ?? 1;
 
-const setStatus = (text) => {
-  audioStatus.textContent = text;
+const VALUE_OUTPUT_CHECKS = {
+  pick_random: ['Number', 'Beat', 'Repeat'],
+  choose_random_note: ['Note', 'Beat', 'Number'],
+  operator_add: ['Number', 'Note', 'Beat', 'Repeat'],
+  operator_subtract: ['Number', 'Note', 'Beat', 'Repeat'],
+  var_get: ['Number', 'Note', 'Beat', 'Repeat'],
 };
 
-let workspaceManager;
-
-registerMusicBlocks((pitch, workspace) => {
-  const trackIdx = workspaceManager.getTrackIndexForWorkspace(workspace);
-  const instrumentId =
-    trackIdx >= 0 ? projectState.tracks[trackIdx].instrumentId : 'acoustic_grand_piano';
-  instrumentBank.previewNote(instrumentId, pitch);
-});
-
-workspaceManager = new WorkspaceManager((trackIndex, seq) => {
-  projectState.tracks[trackIndex].totalBeats = seq.totalBeats;
-  const readout = document.getElementById(`beats-${trackIndex}`);
-  if (readout) {
-    if (seq.hasRandomDuration && seq.minBeats !== seq.maxBeats) {
-      readout.textContent = `${seq.minBeats}–${seq.maxBeats} beats`;
-    } else {
-      readout.textContent = `${seq.totalBeats} ${seq.totalBeats === 1 ? 'beat' : 'beats'}`;
-    }
-  }
-});
-workspaceManager.initAll(projectState.visibleTrackCount);
-
-const toolboxBridge = initToolboxBridge(workspaceManager);
-
-// Instrument dropdowns
-document.querySelectorAll('.instrument-select').forEach((select) => {
-  const trackIdx = parseInt(select.dataset.trackIndex, 10);
-  INSTRUMENTS.forEach((inst) => {
-    const opt = document.createElement('option');
-    opt.value = inst.id;
-    opt.textContent = inst.label;
-    select.appendChild(opt);
-  });
-
-  select.value = projectState.tracks[trackIdx].instrumentId;
-  select.addEventListener('change', () => {
-    projectState.tracks[trackIdx].instrumentId = select.value;
-    instrumentBank.ensureLoaded(select.value, setStatus);
-  });
-});
-
-// Mute buttons
-document.querySelectorAll('.btn-mute').forEach((btn) => {
-  const trackIdx = parseInt(btn.dataset.trackIndex, 10);
-  btn.addEventListener('click', () => {
-    const track = projectState.tracks[trackIdx];
-    track.muted = !track.muted;
-    btn.classList.toggle('muted', track.muted);
-  });
-});
-
-// Solo buttons
-document.querySelectorAll('.btn-solo').forEach((btn) => {
-  const trackIdx = parseInt(btn.dataset.trackIndex, 10);
-  btn.addEventListener('click', () => {
-    const track = projectState.tracks[trackIdx];
-    track.solo = !track.solo;
-    btn.classList.toggle('soloed', track.solo);
-  });
-});
-
-// Volume sliders
-document.querySelectorAll('.volume-slider').forEach((slider) => {
-  const trackIdx = parseInt(slider.dataset.trackIndex, 10);
-  slider.addEventListener('input', () => {
-    projectState.tracks[trackIdx].volume = parseInt(slider.value, 10) / 100;
-  });
-});
-
-// Transport controls
-runBtn.addEventListener('click', async () => {
-  runBtn.disabled = true;
-  stopBtn.disabled = false;
-  await scheduler.start(
-    (trackIdx, trackVars) => workspaceManager.compileTrack(trackIdx, trackVars),
-    (trackIdx, blockId) => workspaceManager.highlightBlock(trackIdx, blockId),
-    setStatus
-  );
-});
-
-stopBtn.addEventListener('click', () => {
-  scheduler.stop((trackIdx, blockId) => workspaceManager.highlightBlock(trackIdx, blockId));
-  runBtn.disabled = false;
-  stopBtn.disabled = true;
-  setStatus('Ready');
-});
-
-bpmSlider.addEventListener('input', () => {
-  const bpm = parseInt(bpmSlider.value, 10);
-  bpmValue.textContent = bpm;
-  scheduler.setBpm(bpm);
-});
-
-// Per-track zoom controls
-const updateZoomButtons = (trackIdx) => {
-  const state = workspaceManager.getZoomState(trackIdx);
-  if (!state) return;
-  document.querySelectorAll(`.btn-zoom[data-track-index="${trackIdx}"]`).forEach((btn) => {
-    const dir = parseInt(btn.dataset.zoomDir, 10);
-    btn.disabled = dir < 0 ? state.atMin : state.atMax;
-  });
+const DEFAULT_VALUE_SHADOWS = {
+  hold_note: {
+    PITCH: ['note_input', 'PITCH', 'C4'],
+    BEATS: ['beat_input', 'NUM', 1],
+  },
+  hold_chord: {
+    ROOT: ['note_input', 'PITCH', 'C4'],
+    BEATS: ['beat_input', 'NUM', 4],
+  },
+  hold_rest: {
+    BEATS: ['beat_input', 'NUM', 1],
+  },
+  repeat_times: {
+    TIMES: ['repeat_input', 'NUM', 2],
+  },
+  pick_random: {
+    MIN: ['random_bound_input', 'NUM', 1],
+    MAX: ['random_bound_input', 'NUM', 4],
+  },
+  operator_add: {
+    A: ['flex_value_input', 'VAL', 'C4'],
+    B: ['flex_value_input', 'VAL', '1'],
+  },
+  operator_subtract: {
+    A: ['flex_value_input', 'VAL', 'C4'],
+    B: ['flex_value_input', 'VAL', '1'],
+  },
+  var_set: {
+    VALUE: ['flex_value_input', 'VAL', 'C4'],
+  },
+  var_change: {
+    DELTA: ['flex_value_input', 'VAL', '1'],
+  },
 };
 
-document.querySelectorAll('.btn-zoom').forEach((btn) => {
-  const trackIdx = parseInt(btn.dataset.trackIndex, 10);
-  const dir = parseInt(btn.dataset.zoomDir, 10);
-  btn.addEventListener('click', () => {
-    workspaceManager.zoomTrack(trackIdx, dir);
-    updateZoomButtons(trackIdx);
+let stackContextMenuRegistered = false;
+
+function countNonShadowDescendants(block) {
+  if (!block) return 0;
+  return block.getDescendants(false).filter((b) => !b.isShadow()).length;
+}
+
+function getLastBlockInStack(block) {
+  let cur = block;
+  while (cur?.getNextBlock?.()) {
+    cur = cur.getNextBlock();
+  }
+  return cur;
+}
+
+function attachShadow(ws, parentBlock, inputName, shadowType, fieldName, value) {
+  const input = parentBlock.getInput(inputName);
+  if (!input?.connection) return;
+
+  const formattedValue = shadowType === 'flex_value_input' ? String(value) : value;
+
+  input.connection.setShadowState({
+    type: shadowType,
+    fields: { [fieldName]: formattedValue },
   });
-});
 
-// Track 3 open/hide toggle
-const workspaceGrid = document.querySelector('.workspace-grid');
-const trackPanel2 = document.querySelector('.track-panel[data-track-index="2"]');
-const addTrackBtn = document.getElementById('add-track-btn');
-const closeTrack2Btn = document.getElementById('close-track-2-btn');
-
-function setThirdTrackOpen(isOpen) {
-  projectState.visibleTrackCount = isOpen ? 3 : 2;
-  if (trackPanel2) trackPanel2.hidden = !isOpen;
-  workspaceGrid?.classList.toggle('three-tracks', isOpen);
-  if (addTrackBtn) addTrackBtn.hidden = isOpen;
-
-  if (isOpen) {
-    workspaceManager.initTrack(2);
-    updateZoomButtons(2);
-  } else {
-    workspaceManager.highlightBlock(2, null);
-  }
-
-  workspaceManager.resizeAll();
-  requestAnimationFrame(() => workspaceManager.resizeAll());
-}
-
-addTrackBtn?.addEventListener('click', () => setThirdTrackOpen(true));
-closeTrack2Btn?.addEventListener('click', () => setThirdTrackOpen(false));
-
-// Save & Load Projects (localStorage)
-const saveProjectBtn = document.getElementById('save-project-btn');
-const loadProjectBtn = document.getElementById('load-project-btn');
-const saveModal = document.getElementById('save-modal');
-const saveTitleInput = document.getElementById('save-title-input');
-const saveCancelBtn = document.getElementById('save-cancel-btn');
-const saveConfirmBtn = document.getElementById('save-confirm-btn');
-const loadModal = document.getElementById('load-modal');
-const loadCloseBtn = document.getElementById('load-close-btn');
-const savedProjectsList = document.getElementById('saved-projects-list');
-
-let pendingRandomTitle = '';
-
-function buildProjectSnapshot() {
-  return {
-    version: 1,
-    bpm: projectState.bpm,
-    visibleTrackCount: projectState.visibleTrackCount,
-    variables: [...projectState.variables],
-    tracks: projectState.tracks.map((t) => ({
-      instrumentId: t.instrumentId,
-      muted: t.muted,
-      solo: t.solo,
-      volume: t.volume,
-    })),
-    workspaces: workspaceManager.serializeWorkspaces(),
-  };
-}
-
-function applyProjectSnapshot(snapshot) {
-  if (!snapshot) return;
-
-  if (projectState.isPlaying) {
-    scheduler.stop((trackIdx, blockId) => workspaceManager.highlightBlock(trackIdx, blockId));
-    runBtn.disabled = false;
-    stopBtn.disabled = true;
-  }
-
-  // 1. BPM
-  const bpm = Number.isFinite(snapshot.bpm) ? snapshot.bpm : 120;
-  bpmSlider.value = bpm;
-  bpmValue.textContent = bpm;
-  scheduler.setBpm(bpm);
-
-  // 2. Variables (must be restored before loading Blockly workspaces so variable dropdowns resolve)
-  setVariables(snapshot.variables);
-  toolboxBridge.refreshVariablePills();
-
-  // 3. Active track count (initialize Track 3 synchronously if needed before loading its blocks)
-  const shouldOpenThird = Number(snapshot.visibleTrackCount) >= 3;
-  setThirdTrackOpen(shouldOpenThird);
-
-  // 4. Track mixer & instruments
-  if (Array.isArray(snapshot.tracks)) {
-    snapshot.tracks.forEach((savedTrack, idx) => {
-      const track = projectState.tracks[idx];
-      if (!track || !savedTrack) return;
-
-      track.instrumentId = savedTrack.instrumentId || track.instrumentId;
-      track.muted = Boolean(savedTrack.muted);
-      track.solo = Boolean(savedTrack.solo);
-      track.volume = typeof savedTrack.volume === 'number' ? savedTrack.volume : 0.85;
-
-      const select = document.querySelector(`.instrument-select[data-track-index="${idx}"]`);
-      if (select) select.value = track.instrumentId;
-
-      const muteBtn = document.querySelector(`.btn-mute[data-track-index="${idx}"]`);
-      muteBtn?.classList.toggle('muted', track.muted);
-
-      const soloBtn = document.querySelector(`.btn-solo[data-track-index="${idx}"]`);
-      soloBtn?.classList.toggle('soloed', track.solo);
-
-      const volSlider = document.querySelector(`.volume-slider[data-track-index="${idx}"]`);
-      if (volSlider) volSlider.value = Math.round(track.volume * 100);
-
-      if (idx < projectState.visibleTrackCount) {
-        instrumentBank.ensureLoaded(track.instrumentId, setStatus);
+  const existingTarget = input.connection.targetBlock();
+  if (existingTarget) {
+    if (existingTarget.isShadow() && existingTarget.type === shadowType) {
+      if (String(existingTarget.getFieldValue(fieldName)) !== String(formattedValue)) {
+        existingTarget.setFieldValue(formattedValue, fieldName);
       }
-    });
-  }
-
-  // 5. Blockly workspaces (runs inside Blockly.Events.disable()/enable() and recalculates beats)
-  const workspaces = Array.isArray(snapshot.workspaces) ? snapshot.workspaces : [];
-  workspaceManager.loadWorkspaces(workspaces);
-
-  // 6. Refresh SVG metrics and zoom controls after deserialization
-  for (let i = 0; i < projectState.visibleTrackCount; i++) {
-    updateZoomButtons(i);
-  }
-  workspaceManager.resizeAll();
-  requestAnimationFrame(() => workspaceManager.resizeAll());
-}
-
-function openSaveModal() {
-  pendingRandomTitle = generateRandomTitle();
-  saveTitleInput.value = '';
-  saveTitleInput.placeholder = `Leave blank for: ${pendingRandomTitle}`;
-  saveModal.hidden = false;
-  saveTitleInput.focus();
-}
-
-function closeSaveModal() {
-  saveModal.hidden = true;
-}
-
-function confirmSave() {
-  const chosenTitle = saveTitleInput.value.trim() || pendingRandomTitle;
-  const saved = saveProject(chosenTitle, buildProjectSnapshot());
-  closeSaveModal();
-  setStatus(`Saved "${saved.title}"`);
-}
-
-function renderSavedProjectsList() {
-  const projects = listSavedProjects();
-  savedProjectsList.innerHTML = '';
-
-  if (!projects.length) {
-    const empty = document.createElement('div');
-    empty.className = 'saved-projects-empty';
-    empty.textContent = 'No saved projects yet.';
-    savedProjectsList.appendChild(empty);
+      if (ws.rendered && !existingTarget.rendered) {
+        existingTarget.initSvg();
+        existingTarget.render();
+      }
+    }
     return;
   }
 
-  projects.forEach((proj) => {
-    const item = document.createElement('div');
-    item.className = 'saved-project-item';
+  const shadow = ws.newBlock(shadowType);
+  shadow.setShadow(true);
+  shadow.setFieldValue(formattedValue, fieldName);
+  shadow.initSvg();
+  shadow.render();
+  input.connection.connect(shadow.outputConnection);
+}
 
-    const info = document.createElement('div');
-    info.className = 'saved-project-info';
+function normalizeWorkspaceShadows(ws) {
+  if (!ws) return;
 
-    const titleEl = document.createElement('div');
-    titleEl.className = 'saved-project-title';
-    titleEl.textContent = proj.title;
+  for (const block of [...ws.getAllBlocks(false)]) {
+    if (!block || block.isShadow()) continue;
+    const defaults = DEFAULT_VALUE_SHADOWS[block.type];
+    if (!defaults) continue;
 
-    const dateStr = proj.savedAt ? new Date(proj.savedAt).toLocaleString() : '';
-    const bpmStr = proj.data?.bpm ? `${proj.data.bpm} BPM` : '';
-    const trackCount = proj.data?.visibleTrackCount || 2;
-    const metaEl = document.createElement('div');
-    metaEl.className = 'saved-project-meta';
-    metaEl.textContent = [bpmStr, `${trackCount} tracks`, dateStr].filter(Boolean).join(' • ');
+    let attachedAny = false;
+    for (const input of block.inputList) {
+      if (!input.connection || input.connection.type !== INPUT_VALUE_TYPE) continue;
 
-    info.append(titleEl, metaEl);
+      const spec = defaults[input.name];
+      if (!spec) continue;
 
-    const actions = document.createElement('div');
-    actions.className = 'saved-project-actions';
-
-    const loadBtn = document.createElement('button');
-    loadBtn.type = 'button';
-    loadBtn.className = 'btn btn-primary';
-    loadBtn.textContent = 'Load';
-    loadBtn.addEventListener('click', () => {
-      const full = getSavedProject(proj.id);
-      if (full?.data) {
-        applyProjectSnapshot(full.data);
-        loadModal.hidden = true;
-        setStatus(`Loaded "${full.title}"`);
+      const [shadowType, fieldName, defaultValue] = spec;
+      if (!input.connection.targetBlock()) {
+        attachShadow(ws, block, input.name, shadowType, fieldName, defaultValue);
+        attachedAny = true;
+      } else if (!input.connection.getShadowState?.()) {
+        const formattedValue =
+          shadowType === 'flex_value_input' ? String(defaultValue) : defaultValue;
+        input.connection.setShadowState({
+          type: shadowType,
+          fields: { [fieldName]: formattedValue },
+        });
       }
-    });
+    }
 
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'btn btn-secondary';
-    delBtn.textContent = 'Delete';
-    delBtn.addEventListener('click', () => {
-      deleteSavedProject(proj.id);
-      renderSavedProjectsList();
-    });
+    if (attachedAny && block.rendered) {
+      block.render();
+    }
+  }
+}
 
-    actions.append(loadBtn, delBtn);
-    item.append(info, actions);
-    savedProjectsList.appendChild(item);
+function enforcePickRandomConstraints(rootBlock) {
+  if (!rootBlock?.getDescendants) return;
+  for (const descendant of rootBlock.getDescendants(false)) {
+    if (typeof descendant.enforceModeConstraints_ === 'function') {
+      descendant.enforceModeConstraints_();
+    }
+  }
+}
+
+function registerStackContextMenuItems() {
+  if (stackContextMenuRegistered) return;
+  stackContextMenuRegistered = true;
+
+  const registry = Blockly.ContextMenuRegistry?.registry;
+  if (!registry) return;
+
+  const existingDuplicate = registry.getItem('blockDuplicate');
+  const duplicateWeight = existingDuplicate?.weight ?? 1;
+  if (existingDuplicate) {
+    registry.unregister('blockDuplicate');
+  }
+
+  registry.register({
+    id: 'blockDuplicate',
+    scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+    weight: duplicateWeight,
+    displayText(scope) {
+      const count = countNonShadowDescendants(scope.block);
+      return count > 1 ? `Duplicate ${count} Blocks` : 'Duplicate Block';
+    },
+    preconditionFn(scope) {
+      const block = scope.block;
+      if (!block || block.isInFlyout || block.workspace?.options?.readOnly || block.isShadow()) {
+        return 'hidden';
+      }
+      const duplicatable =
+        typeof block.isDuplicatable === 'function' ? block.isDuplicatable() : true;
+      if (block.type === 'forever_loop' || !duplicatable) {
+        return 'disabled';
+      }
+      return 'enabled';
+    },
+    callback(scope) {
+      const block = scope.block;
+      const ws = block?.workspace;
+      if (!block || !ws || block.isShadow() || block.type === 'forever_loop') return;
+      if (typeof block.isDeadOrDying === 'function' && block.isDeadOrDying()) return;
+
+      const state = Blockly.serialization.blocks.save(block, {
+        addCoordinates: true,
+        addInputBlocks: true,
+        addNextBlocks: true,
+        saveIds: false,
+      });
+      if (!state) return;
+
+      const origPos = block.getRelativeToSurfaceXY();
+      state.x = Math.round(origPos.x + 28);
+      state.y = Math.round(origPos.y + 28);
+
+      Blockly.Events.setGroup(true);
+      let duplicated = null;
+      try {
+        duplicated = Blockly.serialization.blocks.append(state, ws);
+      } finally {
+        Blockly.Events.setGroup(false);
+      }
+
+      if (duplicated) {
+        if (Blockly.common?.setSelected) {
+          Blockly.common.setSelected(duplicated);
+        } else {
+          duplicated.select?.();
+        }
+      }
+    },
+  });
+
+  const existingDelete = registry.getItem('blockDelete');
+  const deleteWeight = existingDelete?.weight ?? 6;
+  if (existingDelete) {
+    registry.unregister('blockDelete');
+  }
+
+  registry.register({
+    id: 'blockDelete',
+    scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+    weight: deleteWeight,
+    displayText(scope) {
+      const count = countNonShadowDescendants(scope.block);
+      return count > 1 ? `Delete ${count} Blocks` : 'Delete Block';
+    },
+    preconditionFn(scope) {
+      const block = scope.block;
+      if (!block || block.isInFlyout || block.workspace?.options?.readOnly || block.isShadow()) {
+        return 'hidden';
+      }
+      if (block.type === 'forever_loop' || !block.isDeletable()) {
+        return 'disabled';
+      }
+      return 'enabled';
+    },
+    callback(scope) {
+      const block = scope.block;
+      if (!block || block.isShadow() || block.type === 'forever_loop' || !block.isDeletable()) {
+        return;
+      }
+      if (typeof block.isDeadOrDying === 'function' && block.isDeadOrDying()) return;
+
+      Blockly.Events.setGroup(true);
+      try {
+        block.dispose(false);
+      } finally {
+        Blockly.Events.setGroup(false);
+      }
+    },
   });
 }
 
-saveProjectBtn?.addEventListener('click', openSaveModal);
-saveCancelBtn?.addEventListener('click', closeSaveModal);
-saveConfirmBtn?.addEventListener('click', confirmSave);
-saveTitleInput?.addEventListener('keydown', (e) => {
-  e.stopPropagation();
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    confirmSave();
-  } else if (e.key === 'Escape') {
-    closeSaveModal();
-  }
-});
-saveModal?.addEventListener('click', (e) => {
-  if (e.target === saveModal) closeSaveModal();
-});
+function isValueCompatible(outputChecks, inputCheck) {
+  if (!outputChecks) return false;
+  if (!inputCheck || inputCheck.length === 0) return true;
+  const accepted = Array.isArray(inputCheck) ? inputCheck : [inputCheck];
+  return outputChecks.some((t) => accepted.includes(t));
+}
 
-loadProjectBtn?.addEventListener('click', () => {
-  renderSavedProjectsList();
-  loadModal.hidden = false;
-});
-loadCloseBtn?.addEventListener('click', () => {
-  loadModal.hidden = true;
-});
-loadModal?.addEventListener('click', (e) => {
-  if (e.target === loadModal) loadModal.hidden = true;
-});
+function getConnectionScreenPos(ws, conn) {
+  const block = conn.getSourceBlock();
+  let wx = conn.x;
+  let wy = conn.y;
+  if (typeof conn.getOffsetInBlock === 'function' && block?.getRelativeToSurfaceXY) {
+    const blockXY = block.getRelativeToSurfaceXY();
+    const off = conn.getOffsetInBlock();
+    if (off && blockXY) {
+      wx = blockXY.x + off.x;
+      wy = blockXY.y + off.y;
+    }
+  }
+  return Blockly.utils.svgMath.wsToScreenCoordinates(
+    ws,
+    new Blockly.utils.Coordinate(wx, wy)
+  );
+}
+
+function pointToSegmentDist(px, py, x1, x2, y) {
+  const clampedX = Math.max(x1, Math.min(x2, px));
+  return Math.hypot(px - clampedX, py - y);
+}
+
+function pointToRectDist(px, py, rect) {
+  const dx = Math.max(rect.left - px, 0, px - rect.right);
+  const dy = Math.max(rect.top - py, 0, py - rect.bottom);
+  return Math.hypot(dx, dy);
+}
+
+function evaluateValue(block, vars, mode = 'number') {
+  if (!block) return null;
+
+  if (block.type === 'note_input') {
+    return block.getFieldValue('PITCH') || 'C4';
+  }
+  if (block.type === 'beat_input') {
+    return snapBeatValue(block.getFieldValue('NUM'), 1);
+  }
+  if (block.type === 'repeat_input') {
+    return snapRepeatValue(block.getFieldValue('NUM'), 1);
+  }
+  if (block.type === 'random_bound_input') {
+    const num = Number(block.getFieldValue('NUM'));
+    return Number.isFinite(num) ? num : 1;
+  }
+  if (block.type === 'flex_value_input') {
+    const parsed = parseNoteOrNumber(block.getFieldValue('VAL'));
+    return parsed ? parsed.value : 'C4';
+  }
+  if (block.type === 'choose_random_note') {
+    const count = block.itemCount_ || 0;
+    const parsedOptions = [];
+    for (let i = 0; i < count; i++) {
+      const parsed = parseNoteOrNumber(block.getFieldValue(`NOTE_${i}`));
+      if (parsed) parsedOptions.push(parsed);
+    }
+    if (!parsedOptions.length) {
+      return mode === 'note' ? 'C4' : mode === 'repeat' ? 1 : 0.25;
+    }
+
+    let pool = parsedOptions;
+    if (mode === 'beat' || mode === 'repeat') {
+      const numeric = parsedOptions.filter((p) => p.kind === 'number');
+      if (numeric.length) pool = numeric;
+    } else if (mode === 'note') {
+      const notes = parsedOptions.filter((p) => p.kind === 'note');
+      if (notes.length) pool = notes;
+    }
+
+    return pool[Math.floor(Math.random() * pool.length)].value;
+  }
+  if (block.type === 'var_get') {
+    const name = block.getFieldValue('VAR');
+    if (vars.has(name)) {
+      return vars.get(name);
+    }
+    if (mode === 'note') {
+      vars.set(name, 'C4');
+      return 'C4';
+    }
+    return 0;
+  }
+  if (block.type === 'operator_add' || block.type === 'operator_subtract') {
+    const left = evaluateValue(block.getInputTargetBlock('A'), vars, 'number');
+    const right = evaluateValue(block.getInputTargetBlock('B'), vars, 'number');
+    const op = block.type === 'operator_add' ? '+' : '-';
+    return applyMusicOperator(op, left, right);
+  }
+  if (block.type === 'pick_random') {
+    const effectiveMode = mode === 'beat' || mode === 'repeat' ? mode : getPickRandomMode(block);
+    const rawMin = evaluateValue(block.getInputTargetBlock('MIN'), vars, 'number');
+    const rawMax = evaluateValue(block.getInputTargetBlock('MAX'), vars, 'number');
+    const parsedMin = parseNoteOrNumber(rawMin);
+    const parsedMax = parseNoteOrNumber(rawMax);
+    const minNum = parsedMin?.kind === 'number' ? parsedMin.value : 1;
+    const maxNum = parsedMax?.kind === 'number' ? parsedMax.value : 4;
+
+    if (effectiveMode === 'repeat') {
+      return pickRandomInt(minNum, maxNum);
+    }
+    if (effectiveMode === 'beat') {
+      return pickRandomBeat(minNum, maxNum);
+    }
+    return pickRandomNumber(minNum, maxNum);
+  }
+
+  return null;
+}
+
+function readBeatInput(block, vars, fallback = 1) {
+  const target = block.getInputTargetBlock('BEATS');
+  if (!target) return fallback;
+  const val = evaluateValue(target, vars, 'beat');
+  const parsed = parseNoteOrNumber(val);
+  if (parsed?.kind === 'number') {
+    return snapBeatValue(parsed.value, fallback);
+  }
+  return fallback;
+}
+
+function readRepeatInput(block, vars) {
+  const target = block.getInputTargetBlock('TIMES');
+  if (!target) return 1;
+  const val = evaluateValue(target, vars, 'repeat');
+  const parsed = parseNoteOrNumber(val);
+  if (parsed?.kind === 'number') {
+    return Math.min(MAX_REPEAT, snapRepeatValue(parsed.value, 1));
+  }
+  return 1;
+}
+
+function readNoteInput(block, inputName, vars) {
+  const target = block.getInputTargetBlock(inputName);
+  if (!target) return { pitch: 'C4' };
+  const val = evaluateValue(target, vars, 'note');
+  const parsed = parseNoteOrNumber(val);
+  if (parsed?.kind === 'note') {
+    return { pitch: parsed.value };
+  }
+  if (parsed?.kind === 'number' && parsed.value >= 24 && parsed.value <= 108) {
+    return { pitch: midiToNote(parsed.value) };
+  }
+  return { pitch: 'C4' };
+}
+
+function evaluateRangeValue(block, rangeVars, mode = 'number') {
+  if (!block) return { kind: 'number', min: 0, max: 0, isRandom: false };
+
+  if (block.type === 'beat_input') {
+    const v = snapBeatValue(block.getFieldValue('NUM'), 1);
+    return { kind: 'number', min: v, max: v, isRandom: false };
+  }
+  if (block.type === 'repeat_input') {
+    const v = snapRepeatValue(block.getFieldValue('NUM'), 1);
+    return { kind: 'number', min: v, max: v, isRandom: false };
+  }
+  if (block.type === 'random_bound_input') {
+    const n = Number(block.getFieldValue('NUM'));
+    const v = Number.isFinite(n) ? n : 1;
+    return { kind: 'number', min: v, max: v, isRandom: false };
+  }
+  if (block.type === 'flex_value_input') {
+    const parsed = parseNoteOrNumber(block.getFieldValue('VAL'));
+    if (parsed?.kind === 'number') {
+      return { kind: 'number', min: parsed.value, max: parsed.value, isRandom: false };
+    }
+    return { kind: 'note', min: 0, max: 0, isRandom: false };
+  }
+  if (block.type === 'note_input') {
+    return { kind: 'note', min: 0, max: 0, isRandom: false };
+  }
+  if (block.type === 'choose_random_note') {
+    const count = block.itemCount_ || 0;
+    const nums = [];
+    let hasNote = false;
+    for (let i = 0; i < count; i++) {
+      const parsed = parseNoteOrNumber(block.getFieldValue(`NOTE_${i}`));
+      if (!parsed) continue;
+      if (parsed.kind === 'number') {
+        nums.push(parsed.value);
+      } else {
+        hasNote = true;
+      }
+    }
+
+    if (nums.length && (mode === 'beat' || mode === 'repeat' || !hasNote)) {
+      const normalized = nums.map((n) =>
+        mode === 'beat'
+          ? snapBeatValue(n, 0.25)
+          : mode === 'repeat'
+            ? snapRepeatValue(n, 1)
+            : n
+      );
+      const lo = Math.min(...normalized);
+      const hi = Math.max(...normalized);
+      return {
+        kind: 'number',
+        min: lo,
+        max: hi,
+        isRandom: lo !== hi || (mode !== 'beat' && mode !== 'repeat' && hasNote),
+      };
+    }
+
+    return { kind: 'note', min: 0, max: 0, isRandom: false };
+  }
+  if (block.type === 'var_get') {
+    const name = block.getFieldValue('VAR');
+    return rangeVars.get(name) || { kind: 'number', min: 0, max: 0, isRandom: false };
+  }
+  if (block.type === 'operator_add' || block.type === 'operator_subtract') {
+    const left = evaluateRangeValue(block.getInputTargetBlock('A'), rangeVars, 'number');
+    const right = evaluateRangeValue(block.getInputTargetBlock('B'), rangeVars, 'number');
+    if (left.kind === 'number' && right.kind === 'number') {
+      if (block.type === 'operator_add') {
+        return {
+          kind: 'number',
+          min: Number((left.min + right.min).toFixed(4)),
+          max: Number((left.max + right.max).toFixed(4)),
+          isRandom: left.isRandom || right.isRandom,
+        };
+      }
+      return {
+        kind: 'number',
+        min: Number((left.min - right.max).toFixed(4)),
+        max: Number((left.max - right.min).toFixed(4)),
+        isRandom: left.isRandom || right.isRandom,
+      };
+    }
+    return { kind: 'note', min: 0, max: 0, isRandom: left.isRandom || right.isRandom };
+  }
+  if (block.type === 'pick_random') {
+    const effectiveMode = mode === 'beat' || mode === 'repeat' ? mode : getPickRandomMode(block);
+    const rMin = evaluateRangeValue(block.getInputTargetBlock('MIN'), rangeVars, 'number');
+    const rMax = evaluateRangeValue(block.getInputTargetBlock('MAX'), rangeVars, 'number');
+    const rawLo = Math.min(rMin.min, rMax.min);
+    const rawHi = Math.max(rMin.max, rMax.max);
+
+    if (effectiveMode === 'repeat') {
+      const lo = snapRepeatValue(rawLo, 1);
+      const hi = snapRepeatValue(rawHi, 4);
+      return { kind: 'number', min: lo, max: hi, isRandom: lo !== hi || rMin.isRandom || rMax.isRandom };
+    }
+    if (effectiveMode === 'beat') {
+      const lo = snapBeatValue(rawLo, 0.25);
+      const hi = snapBeatValue(rawHi, 4);
+      return { kind: 'number', min: lo, max: hi, isRandom: lo !== hi || rMin.isRandom || rMax.isRandom };
+    }
+    return {
+      kind: 'number',
+      min: rawLo,
+      max: rawHi,
+      isRandom: rawLo !== rawHi || rMin.isRandom || rMax.isRandom,
+    };
+  }
+
+  return { kind: 'number', min: 0, max: 0, isRandom: false };
+}
+
+export class WorkspaceManager {
+  constructor(onSequenceChange) {
+    this.workspaces = [];
+    this.loopBlocks = [];
+    this.onSequenceChange = onSequenceChange;
+    this.activeDrag = null;
+    this.lastPointer = { x: 0, y: 0 };
+    this.pendingDropOverToolbox = null;
+    this.pendingDropTrackIndex = null;
+    this.pendingDropTarget = null;
+    this.pendingDropCoords = null;
+    this.insertMarker = null;
+    this.slotHighlight = null;
+    this.dragHandlersBound = false;
+    this.resizeHandlerBound = false;
+    this.defaultTrashText = 'Drag blocks here or press Delete to remove';
+  }
+
+  initAll(trackCount = 2) {
+    registerStackContextMenuItems();
+    this.initDeleteDragHandlers();
+
+    for (let i = 0; i < trackCount; i++) {
+      this.initTrack(i);
+    }
+
+    if (!this.resizeHandlerBound) {
+      this.resizeHandlerBound = true;
+      window.addEventListener('resize', () => this.resizeAll());
+    }
+  }
+
+  initTrack(trackIndex) {
+    if (this.workspaces[trackIndex]) return this.workspaces[trackIndex];
+
+    const host = document.getElementById(`workspace-${trackIndex}`);
+    if (!host) return null;
+
+    const ws = Blockly.inject(host, {
+      scrollbars: true,
+      trashcan: false,
+      move: { scrollbars: true, drag: false, wheel: true },
+      zoom: {
+        controls: false,
+        wheel: false,
+        startScale: WORKSPACE_SCALE,
+        minScale: MIN_ZOOM_SCALE,
+        maxScale: MAX_ZOOM_SCALE,
+        scaleSpeed: ZOOM_SCALE_SPEED,
+      },
+      renderer: 'zelos',
+    });
+
+    const loop = ws.newBlock('forever_loop');
+    loop.initSvg();
+    loop.render();
+    loop.moveBy(16, 16);
+
+    ws.addChangeListener((event) => {
+      if (event.type === Blockly.Events.BLOCK_DRAG) {
+        this.handleBlockDragEvent(trackIndex, ws, event);
+        return;
+      }
+      if (
+        event.type === Blockly.Events.BLOCK_MOVE ||
+        event.type === Blockly.Events.BLOCK_CHANGE ||
+        event.type === Blockly.Events.BLOCK_DELETE ||
+        event.type === Blockly.Events.BLOCK_CREATE
+      ) {
+        this.onSequenceChange(trackIndex, this.compileTrack(trackIndex));
+      }
+    });
+
+    this.workspaces[trackIndex] = ws;
+    this.loopBlocks[trackIndex] = loop;
+    return ws;
+  }
+
+  resizeAll() {
+    this.workspaces.forEach((ws) => {
+      if (ws) Blockly.svgResize(ws);
+    });
+  }
+
+  zoomTrack(trackIndex, direction) {
+    const ws = this.workspaces[trackIndex];
+    if (!ws) return null;
+
+    ws.zoomCenter(direction > 0 ? 1 : -1);
+    return this.getZoomState(trackIndex);
+  }
+
+  getZoomState(trackIndex) {
+    const ws = this.workspaces[trackIndex];
+    if (!ws) return null;
+
+    return {
+      scale: ws.scale,
+      atMin: ws.scale <= MIN_ZOOM_SCALE + 0.001,
+      atMax: ws.scale >= MAX_ZOOM_SCALE - 0.001,
+    };
+  }
+
+  ensureDropIndicators() {
+    if (!this.insertMarker || !this.insertMarker.isConnected) {
+      this.insertMarker = document.querySelector('.block-insert-marker');
+      if (!this.insertMarker) {
+        this.insertMarker = document.createElement('div');
+        this.insertMarker.className = 'block-insert-marker';
+        document.body.appendChild(this.insertMarker);
+      }
+    }
+    if (!this.slotHighlight || !this.slotHighlight.isConnected) {
+      this.slotHighlight = document.querySelector('.value-slot-highlight');
+      if (!this.slotHighlight) {
+        this.slotHighlight = document.createElement('div');
+        this.slotHighlight.className = 'value-slot-highlight';
+        document.body.appendChild(this.slotHighlight);
+      }
+    }
+  }
+
+  setDropIndicator(target) {
+    this.ensureDropIndicators();
+
+    if (target?.kind === 'command') {
+      this.insertMarker.style.display = 'block';
+      this.insertMarker.style.left = `${target.left}px`;
+      this.insertMarker.style.top = `${target.top}px`;
+      this.insertMarker.style.width = `${target.width}px`;
+      this.slotHighlight.style.display = 'none';
+    } else if (target?.kind === 'value') {
+      this.slotHighlight.style.display = 'block';
+      this.slotHighlight.style.left = `${target.rect.left - 3}px`;
+      this.slotHighlight.style.top = `${target.rect.top - 3}px`;
+      this.slotHighlight.style.width = `${target.rect.right - target.rect.left + 6}px`;
+      this.slotHighlight.style.height = `${target.rect.bottom - target.rect.top + 6}px`;
+      this.insertMarker.style.display = 'none';
+    } else {
+      this.insertMarker.style.display = 'none';
+      this.slotHighlight.style.display = 'none';
+    }
+  }
+
+  clearPendingDrop() {
+    this.pendingDropOverToolbox = null;
+    this.pendingDropTrackIndex = null;
+    this.pendingDropTarget = null;
+    this.pendingDropCoords = null;
+  }
+
+  initDeleteDragHandlers() {
+    if (this.dragHandlersBound) return;
+    this.dragHandlersBound = true;
+
+    const trashZone = document.getElementById('trash-zone');
+    if (trashZone?.textContent?.trim()) {
+      this.defaultTrashText = trashZone.textContent.trim();
+    }
+
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        this.clearPendingDrop();
+        this.lastPointer = { x: e.clientX, y: e.clientY };
+      },
+      true
+    );
+
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        this.lastPointer = { x: e.clientX, y: e.clientY };
+        if (this.activeDrag) {
+          this.updateDragTargets();
+        }
+      },
+      true
+    );
+
+    window.addEventListener(
+      'pointerup',
+      (e) => {
+        this.lastPointer = { x: e.clientX, y: e.clientY };
+        if (this.activeDrag && !this.activeDrag.cancelled) {
+          const overToolbox = this.isPointInToolbox(e.clientX, e.clientY);
+          this.pendingDropOverToolbox = overToolbox;
+          this.pendingDropCoords = { x: e.clientX, y: e.clientY };
+
+          if (!overToolbox && this.activeDrag.canTransfer) {
+            const targetIdx = this.getTrackIndexAtPoint(
+              e.clientX,
+              e.clientY,
+              this.activeDrag.trackIndex
+            );
+            this.pendingDropTrackIndex = targetIdx;
+            this.pendingDropTarget =
+              targetIdx !== -1
+                ? this.findDropTarget(targetIdx, this.activeDrag.blockType, e.clientX, e.clientY)
+                : null;
+          } else {
+            this.pendingDropTrackIndex = -1;
+            this.pendingDropTarget = null;
+          }
+        }
+      },
+      true
+    );
+
+    window.addEventListener(
+      'pointercancel',
+      () => {
+        this.clearPendingDrop();
+        this.activeDrag = null;
+        this.clearDragVisuals();
+      },
+      true
+    );
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this.activeDrag) {
+        this.activeDrag.cancelled = true;
+        this.clearPendingDrop();
+        this.clearDragVisuals();
+      }
+    });
+  }
+
+  isPointInToolbox(x, y) {
+    const toolbox = document.getElementById('toolbox-panel');
+    if (!toolbox) return false;
+    const rect = toolbox.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  }
+
+  getTrackIndexAtPoint(x, y, excludeTrackIndex = -1) {
+    for (const panel of document.querySelectorAll('.track-panel')) {
+      if (panel.hidden) continue;
+      const idx = parseInt(panel.dataset.trackIndex, 10);
+      if (idx === excludeTrackIndex || !this.workspaces[idx]) continue;
+      const rect = panel.getBoundingClientRect();
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+        return idx;
+      }
+    }
+    return -1;
+  }
+
+  updateDragTargets() {
+    const toolbox = document.getElementById('toolbox-panel');
+    const trashZone = document.getElementById('trash-zone');
+    const active = Boolean(this.activeDrag && !this.activeDrag.cancelled);
+    const { x, y } = this.lastPointer;
+
+    const overToolbox = active && this.isPointInToolbox(x, y);
+    toolbox?.classList.toggle('delete-target', overToolbox);
+    if (trashZone) {
+      trashZone.classList.toggle('active', overToolbox);
+      trashZone.textContent = overToolbox
+        ? 'Release to delete block(s)'
+        : this.defaultTrashText;
+    }
+
+    const targetTrackIdx =
+      active && !overToolbox && this.activeDrag.canTransfer
+        ? this.getTrackIndexAtPoint(x, y, this.activeDrag.trackIndex)
+        : -1;
+
+    document.querySelectorAll('.track-panel').forEach((panel) => {
+      const idx = parseInt(panel.dataset.trackIndex, 10);
+      panel.classList.toggle('drop-target', idx === targetTrackIdx);
+    });
+
+    if (targetTrackIdx !== -1) {
+      const target = this.findDropTarget(targetTrackIdx, this.activeDrag.blockType, x, y);
+      this.setDropIndicator(target);
+    } else {
+      this.setDropIndicator(null);
+    }
+  }
+
+  clearDragVisuals() {
+    document.querySelectorAll('.track-panel').forEach((panel) => {
+      panel.classList.remove('dragging-out', 'dragging-svg-fallback', 'drop-target');
+    });
+    const toolbox = document.getElementById('toolbox-panel');
+    toolbox?.classList.remove('delete-target');
+
+    const trashZone = document.getElementById('trash-zone');
+    if (trashZone) {
+      trashZone.classList.remove('active');
+      trashZone.textContent = this.defaultTrashText;
+    }
+
+    this.setDropIndicator(null);
+  }
+
+  handleBlockDragEvent(trackIndex, ws, event) {
+    const draggedBlockId = event.blockId || event.blocks?.[0]?.id;
+
+    if (event.isStart) {
+      this.clearPendingDrop();
+      const block = draggedBlockId ? ws.getBlockById(draggedBlockId) : null;
+      const canTransfer = Boolean(
+        block && !block.isShadow() && block.type !== 'forever_loop' && block.isDeletable()
+      );
+
+      let serializedState = null;
+      let draggedIds = null;
+      let grabOffset = null;
+
+      if (canTransfer) {
+        serializedState = Blockly.serialization.blocks.save(block, {
+          addCoordinates: false,
+          addInputBlocks: true,
+          addNextBlocks: true,
+          saveIds: false,
+        });
+        draggedIds = new Set(block.getDescendants(false).map((b) => b.id));
+
+        const rect = block.getSvgRoot()?.getBoundingClientRect();
+        const scale = ws.scale || WORKSPACE_SCALE;
+        grabOffset = rect
+          ? {
+              x: Math.max(8, Math.min(200, (this.lastPointer.x - rect.left) / scale)),
+              y: Math.max(8, Math.min(60, (this.lastPointer.y - rect.top) / scale)),
+            }
+          : { x: 40, y: 18 };
+      }
+
+      this.activeDrag = {
+        trackIndex,
+        ws,
+        blockId: draggedBlockId,
+        blockType: block?.type || null,
+        canTransfer,
+        serializedState,
+        draggedIds,
+        grabOffset,
+        cancelled: false,
+      };
+
+      const panel = document.querySelector(`.track-panel[data-track-index="${trackIndex}"]`);
+      if (panel) {
+        panel.classList.add('dragging-out');
+        if (block && !block.getSvgRoot()?.closest('.blocklyBlockDragSurface')) {
+          panel.classList.add('dragging-svg-fallback');
+        }
+      }
+
+      this.updateDragTargets();
+      return;
+    }
+
+    const dragInfo = this.activeDrag;
+    const dropCoords = this.pendingDropCoords || this.lastPointer;
+    const hadCapturedTrack = this.pendingDropTrackIndex !== null;
+    const shouldDelete =
+      this.pendingDropOverToolbox ?? this.isPointInToolbox(dropCoords.x, dropCoords.y);
+    const targetTrackIndex = hadCapturedTrack
+      ? this.pendingDropTrackIndex
+      : !shouldDelete
+        ? this.getTrackIndexAtPoint(dropCoords.x, dropCoords.y, trackIndex)
+        : -1;
+    const dropTarget = hadCapturedTrack
+      ? this.pendingDropTarget
+      : targetTrackIndex !== -1 && dragInfo?.blockType
+        ? this.findDropTarget(targetTrackIndex, dragInfo.blockType, dropCoords.x, dropCoords.y)
+        : null;
+
+    this.activeDrag = null;
+    this.clearPendingDrop();
+    this.clearDragVisuals();
+
+    if (!dragInfo || dragInfo.cancelled || dragInfo.trackIndex !== trackIndex) {
+      return;
+    }
+
+    if (shouldDelete) {
+      const targetId = dragInfo.blockId || draggedBlockId;
+      const block = targetId ? ws.getBlockById(targetId) : null;
+      if (block && !block.isShadow() && block.isDeletable()) {
+        Blockly.Events.setGroup(true);
+        try {
+          block.dispose(false);
+        } finally {
+          Blockly.Events.setGroup(false);
+        }
+        this.onSequenceChange(trackIndex, this.compileTrack(trackIndex));
+      }
+      return;
+    }
+
+    if (
+      dragInfo.canTransfer &&
+      targetTrackIndex >= 0 &&
+      targetTrackIndex !== trackIndex &&
+      this.workspaces[targetTrackIndex]
+    ) {
+      this.transferBlockToTrack(
+        trackIndex,
+        targetTrackIndex,
+        { ...dragInfo, blockId: dragInfo.blockId || draggedBlockId },
+        dropCoords.x,
+        dropCoords.y,
+        dropTarget
+      );
+    }
+  }
+
+  findDropTarget(trackIndex, blockType, clientX, clientY) {
+    const ws = this.workspaces[trackIndex];
+    const loop = this.loopBlocks[trackIndex];
+    const hostEl = document.getElementById(`workspace-${trackIndex}`);
+    if (!ws || !loop || !hostEl) return null;
+
+    const hostRect = hostEl.getBoundingClientRect();
+    const outputChecks = VALUE_OUTPUT_CHECKS[blockType];
+
+    // Value / reporter blocks snap directly into compatible (innermost) rounded value slots
+    if (outputChecks) {
+      let best = null;
+      const maxDist = 40;
+
+      for (const block of ws.getAllBlocks(false)) {
+        if (block.isShadow()) continue;
+        for (const input of block.inputList) {
+          if (!input.connection || input.connection.type !== INPUT_VALUE_TYPE) continue;
+          if (!isValueCompatible(outputChecks, input.connection.getCheck())) continue;
+
+          const targetBlock = input.connection.targetBlock();
+          let rect;
+          if (targetBlock?.getSvgRoot()) {
+            const r = targetBlock.getSvgRoot().getBoundingClientRect();
+            rect = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+          } else {
+            const p = getConnectionScreenPos(ws, input.connection);
+            rect = { left: p.x, right: p.x + 48, top: p.y - 16, bottom: p.y + 16 };
+          }
+
+          if (
+            rect.bottom < hostRect.top ||
+            rect.top > hostRect.bottom ||
+            rect.right < hostRect.left ||
+            rect.left > hostRect.right
+          ) {
+            continue;
+          }
+
+          const dist = pointToRectDist(clientX, clientY, rect);
+          const area = (rect.right - rect.left) * (rect.bottom - rect.top);
+          const centerDist = Math.hypot(
+            clientX - (rect.left + rect.right) / 2,
+            clientY - (rect.top + rect.bottom) / 2
+          );
+
+          const isBetter =
+            !best ||
+            dist < best.dist - 0.5 ||
+            (Math.abs(dist - best.dist) <= 0.5 && area < best.area - 4) ||
+            (Math.abs(dist - best.dist) <= 0.5 &&
+              Math.abs(area - best.area) <= 4 &&
+              centerDist < best.centerDist);
+
+          if (dist <= maxDist && isBetter) {
+            best = { connection: input.connection, rect, dist, area, centerDist };
+          }
+        }
+      }
+
+      if (!best) return null;
+      return {
+        kind: 'value',
+        trackIndex,
+        connection: best.connection,
+        rect: best.rect,
+      };
+    }
+
+    // Command blocks snap to any seam inside forever_loop, repeat_times, or standalone stacks
+    const candidates = [];
+
+    for (const block of ws.getAllBlocks(false)) {
+      if (block.isShadow() || block.outputConnection) continue;
+      const svgRoot = block.getSvgRoot();
+      if (!svgRoot) continue;
+      const blockRect = svgRoot.getBoundingClientRect();
+
+      const doInput = block.getInput('DO');
+      if (doInput?.connection) {
+        const conn = doInput.connection;
+        const pos = getConnectionScreenPos(ws, conn);
+        const firstChild = conn.targetBlock();
+        const barWidth = firstChild?.getSvgRoot()
+          ? Math.max(140, Math.min(260, firstChild.getSvgRoot().getBoundingClientRect().width))
+          : Math.max(140, Math.min(240, blockRect.width - 16));
+        candidates.push({
+          mode: 'after',
+          connection: conn,
+          x: pos.x,
+          y: pos.y,
+          width: barWidth,
+        });
+      }
+
+      if (block.nextConnection) {
+        const conn = block.nextConnection;
+        const pos = getConnectionScreenPos(ws, conn);
+        candidates.push({
+          mode: 'after',
+          connection: conn,
+          x: pos.x,
+          y: pos.y,
+          width: Math.max(140, Math.min(260, blockRect.width)),
+        });
+      }
+
+      if (block.previousConnection && !block.previousConnection.isConnected()) {
+        const conn = block.previousConnection;
+        const pos = getConnectionScreenPos(ws, conn);
+        candidates.push({
+          mode: 'before',
+          connection: conn,
+          x: pos.x,
+          y: pos.y,
+          width: Math.max(140, Math.min(260, blockRect.width)),
+        });
+      }
+    }
+
+    let best = null;
+    const maxDist = 52;
+
+    for (const c of candidates) {
+      if (c.y < hostRect.top - 8 || c.y > hostRect.bottom + 8) continue;
+      const x1 = c.x - 16;
+      const x2 = c.x + c.width + 16;
+      if (x2 < hostRect.left || x1 > hostRect.right) continue;
+
+      const dist = pointToSegmentDist(clientX, clientY, x1, x2, c.y);
+      if (dist <= maxDist && (!best || dist < best.dist)) {
+        best = { ...c, dist };
+      }
+    }
+
+    if (!best && !loop.getInputTargetBlock('DO')) {
+      const conn = loop.getInput('DO')?.connection;
+      if (conn) {
+        const pos = getConnectionScreenPos(ws, conn);
+        if (pos.y >= hostRect.top - 8 && pos.y <= hostRect.bottom + 8) {
+          best = {
+            mode: 'after',
+            connection: conn,
+            x: pos.x,
+            y: pos.y,
+            width: 160,
+          };
+        }
+      }
+    }
+
+    if (!best) return null;
+
+    const left = Math.max(hostRect.left + 4, best.x - 10);
+    const right = Math.min(hostRect.right - 4, best.x + best.width);
+    return {
+      kind: 'command',
+      trackIndex,
+      mode: best.mode,
+      connection: best.connection,
+      left,
+      top: best.y,
+      width: Math.max(40, right - left),
+    };
+  }
+
+  getTrackIndexForWorkspace(workspace) {
+    return this.workspaces.indexOf(workspace);
+  }
+
+  insertBlockAtTarget(trackIndex, block, clientX, clientY, dropTarget = null, grabOffset = null) {
+    const ws = this.workspaces[trackIndex];
+    const hostEl = document.getElementById(`workspace-${trackIndex}`);
+    if (!ws || !block) return;
+
+    const hostRect = hostEl?.getBoundingClientRect();
+
+    if (dropTarget?.kind === 'value' && block.outputConnection) {
+      const targetConn = dropTarget.connection;
+      const existingTarget = targetConn.targetBlock();
+
+      if (existingTarget && !existingTarget.isShadow()) {
+        targetConn.disconnect();
+        const parentPos = targetConn.getSourceBlock().getRelativeToSurfaceXY();
+        const existingPos = existingTarget.getRelativeToSurfaceXY();
+        existingTarget.moveBy(
+          parentPos.x - existingPos.x + 24,
+          parentPos.y - existingPos.y + 64
+        );
+      }
+
+      targetConn.connect(block.outputConnection);
+      enforcePickRandomConstraints(block);
+    } else if (dropTarget?.kind === 'command' && block.previousConnection) {
+      const targetConn = dropTarget.connection;
+      const tailBlock = getLastBlockInStack(block);
+
+      if (dropTarget.mode === 'after') {
+        const existingNext = targetConn.targetBlock();
+        if (existingNext) {
+          targetConn.disconnect();
+        }
+        targetConn.connect(block.previousConnection);
+        if (existingNext && tailBlock?.nextConnection) {
+          tailBlock.nextConnection.connect(existingNext.previousConnection);
+        }
+      } else if (dropTarget.mode === 'before' && tailBlock?.nextConnection) {
+        const parentConn = targetConn.targetConnection;
+        if (parentConn) {
+          targetConn.disconnect();
+          parentConn.connect(block.previousConnection);
+        } else {
+          const targetBlock = targetConn.getSourceBlock();
+          const targetPos = targetBlock.getRelativeToSurfaceXY();
+          const headPos = block.getRelativeToSurfaceXY();
+          const tailPos = tailBlock.getRelativeToSurfaceXY();
+          const tailOffsetY =
+            tailBlock.nextConnection.getOffsetInBlock?.()?.y ||
+            tailBlock.getHeightWidth?.().height ||
+            48;
+          const totalStackOffsetY = tailPos.y - headPos.y + tailOffsetY;
+          block.moveBy(targetPos.x - headPos.x, targetPos.y - headPos.y - totalStackOffsetY);
+        }
+        tailBlock.nextConnection.connect(targetConn);
+      }
+    } else if (
+      typeof clientX === 'number' &&
+      typeof clientY === 'number' &&
+      (!hostRect || clientY >= hostRect.top)
+    ) {
+      const wsCoords = Blockly.utils.svgMath.screenToWsCoordinates(
+        ws,
+        new Blockly.utils.Coordinate(clientX, clientY)
+      );
+      const size = block.getHeightWidth?.() || { width: 120, height: 40 };
+      const curPos = block.getRelativeToSurfaceXY();
+      const offsetX = grabOffset ? grabOffset.x : Math.min(size.width, 240) / 2;
+      const offsetY = grabOffset ? grabOffset.y : Math.min(block.height || size.height, 48) / 2;
+      block.moveBy(
+        Math.max(8, wsCoords.x - offsetX) - curPos.x,
+        Math.max(8, wsCoords.y - offsetY) - curPos.y
+      );
+    } else {
+      const curPos = block.getRelativeToSurfaceXY();
+      block.moveBy(24 - curPos.x, 180 - curPos.y);
+    }
+  }
+
+  addBlockFromToolbox(trackIndex, blockType, clientX, clientY, dropTarget = null, options = {}) {
+    const ws = this.workspaces[trackIndex];
+    const loop = this.loopBlocks[trackIndex];
+    if (!ws || !loop) return;
+
+    Blockly.Events.setGroup(true);
+    try {
+      const block = createBlockWithShadows(ws, blockType, options);
+      this.insertBlockAtTarget(trackIndex, block, clientX, clientY, dropTarget);
+    } finally {
+      Blockly.Events.setGroup(false);
+    }
+
+    this.onSequenceChange(trackIndex, this.compileTrack(trackIndex));
+  }
+
+  transferBlockToTrack(srcTrackIndex, targetTrackIndex, dragInfo, clientX, clientY, dropTarget) {
+    const srcWs = this.workspaces[srcTrackIndex];
+    const targetWs = this.workspaces[targetTrackIndex];
+    if (!srcWs || !targetWs) return false;
+
+    const sourceBlock = dragInfo.blockId ? srcWs.getBlockById(dragInfo.blockId) : null;
+    if (
+      !sourceBlock ||
+      sourceBlock.isShadow() ||
+      sourceBlock.type === 'forever_loop' ||
+      !sourceBlock.isDeletable() ||
+      (typeof sourceBlock.isDeadOrDying === 'function' && sourceBlock.isDeadOrDying())
+    ) {
+      return false;
+    }
+
+    const state =
+      dragInfo.serializedState ||
+      Blockly.serialization.blocks.save(sourceBlock, {
+        addCoordinates: false,
+        addInputBlocks: true,
+        addNextBlocks: true,
+        saveIds: false,
+      });
+    if (!state) return false;
+
+    // Append and snap in the target workspace before removing from the source workspace
+    let inserted = null;
+    Blockly.Events.setGroup(true);
+    try {
+      inserted = Blockly.serialization.blocks.append(state, targetWs);
+      if (inserted) {
+        this.insertBlockAtTarget(
+          targetTrackIndex,
+          inserted,
+          clientX,
+          clientY,
+          dropTarget,
+          dragInfo.grabOffset
+        );
+        enforcePickRandomConstraints(inserted);
+      }
+    } finally {
+      Blockly.Events.setGroup(false);
+    }
+
+    if (!inserted) return false;
+
+    // Remove only the dragged sequence from the source track, healing if endDrag re-spliced it
+    Blockly.Events.setGroup(true);
+    try {
+      let tail = sourceBlock;
+      let trailingBlock = null;
+      while (tail?.getNextBlock?.()) {
+        const next = tail.getNextBlock();
+        if (dragInfo.draggedIds && !dragInfo.draggedIds.has(next.id)) {
+          trailingBlock = next;
+          tail.nextConnection?.disconnect();
+          break;
+        }
+        tail = next;
+      }
+
+      const prevConn = sourceBlock.previousConnection?.targetConnection || null;
+      if (prevConn) {
+        prevConn.disconnect();
+      }
+      if (
+        prevConn &&
+        trailingBlock?.previousConnection &&
+        !trailingBlock.previousConnection.isConnected()
+      ) {
+        prevConn.connect(trailingBlock.previousConnection);
+      }
+
+      sourceBlock.dispose(false);
+    } finally {
+      Blockly.Events.setGroup(false);
+    }
+
+    if (Blockly.common?.setMainWorkspace) {
+      Blockly.common.setMainWorkspace(targetWs);
+    }
+    if (Blockly.common?.setSelected) {
+      Blockly.common.setSelected(inserted);
+    } else {
+      inserted.select?.();
+    }
+
+    this.onSequenceChange(srcTrackIndex, this.compileTrack(srcTrackIndex));
+    this.onSequenceChange(targetTrackIndex, this.compileTrack(targetTrackIndex));
+    return true;
+  }
+
+  serializeWorkspaces() {
+    return this.workspaces.map((ws) =>
+      ws ? Blockly.serialization.workspaces.save(ws) : null
+    );
+  }
+
+  loadWorkspaces(serializedList = []) {
+    for (let i = 0; i < this.workspaces.length; i++) {
+      const ws = this.workspaces[i];
+      if (!ws) continue;
+
+      const state = serializedList[i];
+      Blockly.Events.disable();
+      try {
+        for (const topBlock of [...ws.getTopBlocks(false)]) {
+          topBlock.setDeletable(true);
+          topBlock.dispose(false);
+        }
+        ws.clear();
+
+        if (state && typeof state === 'object') {
+          Blockly.serialization.workspaces.load(state, ws);
+        }
+
+        normalizeWorkspaceShadows(ws);
+
+        const loops = ws.getBlocksByType('forever_loop', false);
+        let loop = loops.find((b) => b.getInputTargetBlock('DO')) || loops[0];
+        if (!loop) {
+          loop = ws.newBlock('forever_loop');
+          loop.initSvg();
+          loop.render();
+          loop.moveBy(16, 16);
+        }
+        this.loopBlocks[i] = loop;
+
+        ws.getTopBlocks(false).forEach((top) => enforcePickRandomConstraints(top));
+      } finally {
+        Blockly.Events.enable();
+      }
+
+      this.onSequenceChange(i, this.compileTrack(i));
+    }
+  }
+
+  compileTrack(trackIndex, runtimeVars = null) {
+    const loop = this.loopBlocks[trackIndex];
+    const firstBlock = loop?.getInputTargetBlock('DO');
+    const vars = runtimeVars instanceof Map ? runtimeVars : new Map();
+    const ctx = { events: [], currentBeat: 0, dynamics: 0.75 };
+
+    const measureRange = (startBlock, rangeVars) => {
+      let min = 0;
+      let max = 0;
+      let hasRandom = false;
+      let block = startBlock;
+
+      while (block) {
+        if (block.type === 'var_set') {
+          const name = block.getFieldValue('VAR');
+          const r = evaluateRangeValue(block.getInputTargetBlock('VALUE'), rangeVars, 'number');
+          rangeVars.set(name, r);
+          if (r.isRandom) hasRandom = true;
+        } else if (block.type === 'var_change') {
+          const name = block.getFieldValue('VAR');
+          const cur = rangeVars.get(name) || { kind: 'number', min: 0, max: 0, isRandom: false };
+          const d = evaluateRangeValue(block.getInputTargetBlock('DELTA'), rangeVars, 'number');
+          if (cur.kind === 'number' && d.kind === 'number') {
+            rangeVars.set(name, {
+              kind: 'number',
+              min: Number((cur.min + d.min).toFixed(4)),
+              max: Number((cur.max + d.max).toFixed(4)),
+              isRandom: cur.isRandom || d.isRandom,
+            });
+          } else {
+            rangeVars.set(name, { kind: 'note', min: 0, max: 0, isRandom: cur.isRandom || d.isRandom });
+          }
+          if (d.isRandom) hasRandom = true;
+        } else if (block.type === 'repeat_times') {
+          const rep = evaluateRangeValue(block.getInputTargetBlock('TIMES'), rangeVars, 'repeat');
+          const repMin = rep.kind === 'number' ? Math.min(MAX_REPEAT, snapRepeatValue(rep.min, 1)) : 1;
+          const repMax = rep.kind === 'number' ? Math.min(MAX_REPEAT, snapRepeatValue(rep.max, 1)) : 1;
+          const innerVars = new Map(rangeVars);
+          const inner = measureRange(block.getInputTargetBlock('DO'), innerVars);
+          min += inner.min * repMin;
+          max += inner.max * repMax;
+          if (rep.isRandom || repMin !== repMax || inner.hasRandom) hasRandom = true;
+        } else if (block.type === 'hold_note' || block.type === 'hold_rest') {
+          const b = evaluateRangeValue(block.getInputTargetBlock('BEATS'), rangeVars, 'beat');
+          const bMin = b.kind === 'number' ? snapBeatValue(b.min, 1) : 1;
+          const bMax = b.kind === 'number' ? snapBeatValue(b.max, 1) : 1;
+          min += bMin;
+          max += bMax;
+          if (b.isRandom || bMin !== bMax) hasRandom = true;
+        } else if (block.type === 'hold_chord') {
+          const b = evaluateRangeValue(block.getInputTargetBlock('BEATS'), rangeVars, 'beat');
+          const bMin = b.kind === 'number' ? snapBeatValue(b.min, 4) : 4;
+          const bMax = b.kind === 'number' ? snapBeatValue(b.max, 4) : 4;
+          min += bMin;
+          max += bMax;
+          if (b.isRandom || bMin !== bMax) hasRandom = true;
+        }
+        block = block.getNextBlock();
+      }
+
+      return {
+        min: Number(min.toFixed(2)),
+        max: Number(max.toFixed(2)),
+        hasRandom,
+      };
+    };
+
+    const walkChain = (startBlock) => {
+      let block = startBlock;
+      while (block && ctx.events.length < MAX_EVENTS) {
+        if (block.type === 'var_set') {
+          const name = block.getFieldValue('VAR');
+          const val = evaluateValue(block.getInputTargetBlock('VALUE'), vars, 'number');
+          vars.set(name, val ?? 0);
+        } else if (block.type === 'var_change') {
+          const name = block.getFieldValue('VAR');
+          const current = vars.has(name) ? vars.get(name) : 0;
+          const delta = evaluateValue(block.getInputTargetBlock('DELTA'), vars, 'number');
+          vars.set(name, applyMusicOperator('+', current, delta ?? 0));
+        } else if (block.type === 'repeat_times') {
+          const rep = readRepeatInput(block, vars);
+          const inner = block.getInputTargetBlock('DO');
+          for (let r = 0; r < rep && ctx.events.length < MAX_EVENTS; r++) {
+            walkChain(inner);
+          }
+        } else if (block.type === 'set_dynamics') {
+          ctx.dynamics = parseFloat(block.getFieldValue('DYNAMICS') || '0.75');
+        } else if (block.type === 'hold_note') {
+          const beats = readBeatInput(block, vars, 1);
+          const note = readNoteInput(block, 'PITCH', vars);
+          ctx.events.push({
+            blockId: block.id,
+            type: 'hold_note',
+            pitch: note.pitch,
+            durationBeats: beats,
+            startBeat: ctx.currentBeat,
+            velocity: ctx.dynamics,
+          });
+          ctx.currentBeat += beats;
+        } else if (block.type === 'hold_chord') {
+          const beats = readBeatInput(block, vars, 4);
+          const note = readNoteInput(block, 'ROOT', vars);
+          const quality = block.getFieldValue('QUALITY') || 'major';
+          ctx.events.push({
+            blockId: block.id,
+            type: 'hold_chord',
+            root: note.pitch,
+            quality,
+            notes: expandChord(note.pitch, quality),
+            durationBeats: beats,
+            startBeat: ctx.currentBeat,
+            velocity: ctx.dynamics,
+          });
+          ctx.currentBeat += beats;
+        } else if (block.type === 'hold_rest') {
+          const beats = readBeatInput(block, vars, 1);
+          ctx.events.push({
+            blockId: block.id,
+            type: 'hold_rest',
+            durationBeats: beats,
+            startBeat: ctx.currentBeat,
+            velocity: 0,
+          });
+          ctx.currentBeat += beats;
+        }
+        block = block.getNextBlock();
+      }
+    };
+
+    const previewVars = new Map(vars);
+    const range = measureRange(firstBlock, previewVars);
+    walkChain(firstBlock);
+
+    return {
+      events: ctx.events,
+      totalBeats: Number(ctx.currentBeat.toFixed(2)),
+      minBeats: range.min,
+      maxBeats: range.max,
+      hasRandomDuration: range.hasRandom,
+    };
+  }
+
+  compileAll() {
+    return this.workspaces.map((_, i) => this.compileTrack(i));
+  }
+
+  highlightBlock(trackIndex, blockId) {
+    const ws = this.workspaces[trackIndex];
+    if (ws) ws.highlightBlock(blockId);
+  }
+}
