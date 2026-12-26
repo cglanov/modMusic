@@ -1006,7 +1006,7 @@ export class WorkspaceManager {
     return this.workspaces.indexOf(workspace);
   }
 
-  insertBlockAtTarget(trackIndex, block, clientX, clientY, dropTarget = null, grabOffset = null) {
+insertBlockAtTarget(trackIndex, block, clientX, clientY, dropTarget = null, grabOffset = null) {
     const ws = this.workspaces[trackIndex];
     const hostEl = document.getElementById(`workspace-${trackIndex}`);
     if (!ws || !block) return;
@@ -1043,16 +1043,22 @@ export class WorkspaceManager {
           tailBlock.nextConnection.connect(existingNext.previousConnection);
         }
       } else if (dropTarget.mode === 'before' && tailBlock?.nextConnection) {
-        const targetBlock = targetConn.getSourceBlock();
-        const targetPos = targetBlock.getRelativeToSurfaceXY();
-        const headPos = block.getRelativeToSurfaceXY();
-        const tailPos = tailBlock.getRelativeToSurfaceXY();
-        const tailOffsetY =
-          tailBlock.nextConnection.getOffsetInBlock?.()?.y ||
-          tailBlock.getHeightWidth?.().height ||
-          48;
-        const totalStackOffsetY = tailPos.y - headPos.y + tailOffsetY;
-        block.moveBy(targetPos.x - headPos.x, targetPos.y - headPos.y - totalStackOffsetY);
+        const parentConn = targetConn.targetConnection;
+        if (parentConn) {
+          targetConn.disconnect();
+          parentConn.connect(block.previousConnection);
+        } else {
+          const targetBlock = targetConn.getSourceBlock();
+          const targetPos = targetBlock.getRelativeToSurfaceXY();
+          const headPos = block.getRelativeToSurfaceXY();
+          const tailPos = tailBlock.getRelativeToSurfaceXY();
+          const tailOffsetY =
+            tailBlock.nextConnection.getOffsetInBlock?.()?.y ||
+            tailBlock.getHeightWidth?.().height ||
+            48;
+          const totalStackOffsetY = tailPos.y - headPos.y + tailOffsetY;
+          block.moveBy(targetPos.x - headPos.x, targetPos.y - headPos.y - totalStackOffsetY);
+        }
         tailBlock.nextConnection.connect(targetConn);
       }
     } else if (
