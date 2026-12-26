@@ -263,14 +263,26 @@ export function registerMusicBlocks(onPreviewNote) {
     },
   };
 
+  // Event / Hat Block
+  Blockly.Blocks['when_run'] = {
+    init() {
+      this.appendDummyInput().appendField('when run');
+      this.setNextStatement(true, null);
+      this.setColour(65);
+      this.setDeletable(false);
+      this.setMovable(false);
+      this.setTooltip('Starts running the attached blocks when you press Run.');
+    },
+  };
+
   // Main Command Blocks
   Blockly.Blocks['forever_loop'] = {
     init() {
       this.appendDummyInput().appendField('forever');
       this.appendStatementInput('DO').setCheck(null);
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
       this.setColour(210);
-      this.setDeletable(false);
-      this.setMovable(false);
       this.setTooltip('Repeats all blocks inside continuously.');
     },
   };
