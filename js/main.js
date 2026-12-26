@@ -199,21 +199,21 @@ function applyProjectSnapshot(snapshot) {
     stopBtn.disabled = true;
   }
 
-  // BPM
+  // 1. BPM
   const bpm = Number.isFinite(snapshot.bpm) ? snapshot.bpm : 120;
   bpmSlider.value = bpm;
   bpmValue.textContent = bpm;
   scheduler.setBpm(bpm);
 
-  // Variables (must be restored before loading Blockly workspaces)
+  // 2. Variables (must be restored before loading Blockly workspaces so variable dropdowns resolve)
   setVariables(snapshot.variables);
   toolboxBridge.refreshVariablePills();
 
-  // Track 3 visibility (initialize Track 3 if needed before loading its blocks)
-  const shouldOpenThird = snapshot.visibleTrackCount === 3;
+  // 3. Active track count (initialize Track 3 synchronously if needed before loading its blocks)
+  const shouldOpenThird = Number(snapshot.visibleTrackCount) >= 3;
   setThirdTrackOpen(shouldOpenThird);
 
-  // Track mixer & instruments
+  // 4. Track mixer & instruments
   if (Array.isArray(snapshot.tracks)) {
     snapshot.tracks.forEach((savedTrack, idx) => {
       const track = projectState.tracks[idx];
@@ -242,8 +242,16 @@ function applyProjectSnapshot(snapshot) {
     });
   }
 
-  // Blockly workspaces
-  workspaceManager.loadWorkspaces(snapshot.workspaces || []);
+  // 5. Blockly workspaces (runs inside Blockly.Events.disable()/enable() and recalculates beats)
+  const workspaces = Array.isArray(snapshot.workspaces) ? snapshot.workspaces : [];
+  workspaceManager.loadWorkspaces(workspaces);
+
+  // 6. Refresh SVG metrics and zoom controls after deserialization
+  for (let i = 0; i < projectState.visibleTrackCount; i++) {
+    updateZoomButtons(i);
+  }
+  workspaceManager.resizeAll();
+  requestAnimationFrame(() => workspaceManager.resizeAll());
 }
 
 function openSaveModal() {
